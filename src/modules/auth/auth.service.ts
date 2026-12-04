@@ -1,49 +1,54 @@
-import { prisma } from "../../core/prisma";
-import { z } from "zod";
-import { loginSchema } from "./auth.schema";
-import { HTTPException } from "hono/http-exception";
-import { compare } from "bcryptjs";
-import { sign } from "hono/jwt";
+import { getEnv } from "../../config/env";
+import { ikedaClient, IkedaHttpClient } from "../../infrastructure/ikeda/ikeda.client";
+import type { IkedaAuthTokenResponse } from "../../infrastructure/ikeda/ikeda.types";
+import type { AuthResponseDTO, LoginInput, RefreshTokenInput } from "./auth.schema";
+
+function mapAuthResponse(raw: IkedaAuthTokenResponse): AuthResponseDTO {
+  const primaryRole = raw.user.roles[0] ?? "USER";
+  return {
+    token: raw.access_token,
+    refreshToken: raw.refresh_token,
+    expiresIn: raw.expires_in,
+    user: {
+      id: raw.user.id,
+      email: raw.user.email,
+      fullName: raw.user.full_name,
+      role: primaryRole,
+      roles: raw.user.roles,
+    },
+  };
+}
 
 export class AuthService {
-  async login(data: z.infer<typeof loginSchema>) {
-    // 1. Buscar usuario por email
-    const user = await prisma.user.findUnique({
-      where: { email: data.email, isActive: true },
-    });
+  constructor(private readonly client: IkedaHttpClient = ikedaClient) {}
 
-    if (!user) {
-      throw new HTTPException(401, { message: "Credenciales inválidas" });
-    }
-
-    // 2. Verificar contraseña (Bcrypt)
-    const isValidPassword = await compare(data.password, user.password);
-
-    if (!isValidPassword) {
-      throw new HTTPException(401, { message: "Credenciales inválidas" });
-    }
-
-    // 3. Generar Token JWT
-    // El payload es la info que viaja dentro del token
-    const payload = {
-      sub: user.id,
-      role: user.role,
-      name: user.fullName,
-      exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 7, // Expira en 7 días
-    };
-
-    const secret = process.env.JWT_SECRET || "secret_dev";
-    const token = await sign(payload, secret);
-
-    // 4. Retornar todo
-    return {
-      token,
-      user: {
-        id: user.id,
-        email: user.email,
-        fullName: user.fullName,
-        role: user.role,
+  async login(data: LoginInput, requestId?: string): Promise<AuthResponseDTO> {
+    const env = getEnv();
+    const res = await this.client.login(
+      {
+        email: data.email,
+        password: data.password,
+        tenant_slug: data.tenantSlug ?? env.IKEDA_TENANT_SLUG,
       },
-    };
+      requestId
+    );
+    return mapAuthResponse(res.data);
+  }
+
+  async refresh(
+    data: RefreshTokenInput,
+    requestId?: string
+  ): Promise<AuthResponseDTO> {
+    const refreshToken = (data.refreshToken ?? data.refresh_token) as string;
+    const res = await this.client.refreshToken(
+      { refresh_token: refreshToken },
+      requestId
+    );
+    return mapAuthResponse(res.data);
+  }
+
+  async logout(data: RefreshTokenInput, requestId?: string): Promise<void> {
+    const refreshToken = (data.refreshToken ?? data.refresh_token) as string;
+    await this.client.logout({ refresh_token: refreshToken }, requestId);
   }
 }

@@ -3,7 +3,7 @@ export class HealthService {
     return {
       status: "UP",
       uptime: process.uptime(),
-      system: "Anami Backend v1.0",
+      system: "Anami BFF Stateless v2.0",
     };
   }
 }

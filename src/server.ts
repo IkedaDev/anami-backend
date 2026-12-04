@@ -1,69 +1,90 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
-import { cors } from "hono/cors";
+import { swaggerUI } from "@hono/swagger-ui";
 import "dotenv/config";
+import { cors } from "hono/cors";
 import { logger } from "hono/logger";
-import { Scalar } from "@scalar/hono-api-reference";
-import v1 from "./routes/v1";
+import type { AppEnv } from "./core/types";
+import { ApiResponse } from "./core/api-response";
 import { httpLogger } from "./middlewares/http-logger.middleware";
+import v1 from "./routes/v1";
 
-const app = new OpenAPIHono();
+const app = new OpenAPIHono<AppEnv>();
+app.onError((err, c) => ApiResponse.handleError(c, err));
 const publicPath = process.env.API_PUBLIC_PATH || "";
+
+const defaultOrigins = [
+  "https://anami.ikedadev.com",
+  "https://temucomasajes.cl",
+  "https://qa.temucomasajes.cl",
+  "http://localhost:4321",
+];
 
 app.use(
   "/*",
   cors({
-    origin: (origin, c) => {
-      const whitelist = [
-        "https://anami.ikedadev.com", 
-        "https://temucomasajes.cl", 
-        "https://qa.temucomasajes.cl",
-        "http://localhost:4321", 
-      ];
-      if (!origin) return "*";
+    origin: (origin) => {
+      const extra = (process.env.CORS_ALLOWED_ORIGINS || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const whitelist = [...defaultOrigins, ...extra];
 
+      if (!origin) return "*";
       if (whitelist.includes(origin)) {
         return origin;
       }
       return null;
     },
     allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allowHeaders: ["Content-Type", "Authorization"],
-    exposeHeaders: ["Content-Length"],
+    allowHeaders: [
+      "Content-Type",
+      "Authorization",
+      "Idempotency-Key",
+      "X-Request-Id",
+    ],
+    exposeHeaders: ["Content-Length", "X-Request-Id"],
     maxAge: 600,
     credentials: true,
   })
 );
 
-app.use(logger());
+if (process.env.NODE_ENV !== "test") {
+  app.use(logger());
+}
 app.use("/*", httpLogger);
 
-// --- RUTAS ---
-// Montamos todo el router v1 bajo el prefijo "/v1"
 app.route("/v1", v1);
 
-// --- DOCUMENTACIÓN ---
-// (Esto sigue igual, Hono detectará automáticamente el prefijo /v1 en la doc)
+app.openAPIRegistry.registerComponent("securitySchemes", "BearerAuth", {
+  type: "http",
+  scheme: "bearer",
+  bearerFormat: "JWT",
+  description: "JWT access token obtenido desde POST /v1/auth/login",
+});
+
 app.doc("/doc", {
   openapi: "3.0.0",
   info: {
-    version: "1.0.0",
-    title: "Anami Masoterapia API",
-    description: "Backend profesional para gestión de citas",
+    version: "2.0.0",
+    title: "Anami Masoterapia BFF API",
+    description:
+      "BFF stateless para App Mobile y AnamiCalendar sobre ikedadev-platform",
   },
   servers: [
     {
-      url: `${publicPath}`, // Esto le dice a Scalar: "Todas las peticiones empiezan con /anami"
+      url: `${publicPath}`,
       description: "Servidor Principal",
     },
   ],
+  security: [{ BearerAuth: [] }],
 });
 
 app.get(
   "/reference",
-  Scalar({
-    theme: "purple",
-    spec: { url: `${publicPath}/doc` },
-  } as any)
+  swaggerUI({
+    url: `${publicPath}/doc`,
+    persistAuthorization: true,
+  })
 );
 
 export default app;

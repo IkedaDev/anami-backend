@@ -1,86 +1,94 @@
-import { Context } from "hono";
-import { AppointmentsService } from "./appointments.service";
+import type { Context } from "hono";
 import { ApiResponse } from "../../core/api-response";
-import { HTTPException } from "hono/http-exception";
+import { requireAccessToken, type AppEnv } from "../../core/types";
+import { assertValidUuid } from "../../core/validators";
+import type {
+  AvailabilityQueryInput,
+  CreateAppointmentInput,
+  CreatePublicAppointmentInput,
+  UpdateAppointmentInput,
+} from "./appointments.schema";
+import { AppointmentsService } from "./appointments.service";
+
+interface ListAppointmentsQuery {
+  page: number;
+  limit: number;
+  from?: string;
+  to?: string;
+}
 
 export class AppointmentsController {
-  constructor(private service: AppointmentsService) {}
+  constructor(private readonly service: AppointmentsService) {}
 
-  create = async (c: Context) => {
-    try {
-      // Validamos el body con Zod (usando 'as never' por el tema de tipos que ya conocemos)
-      const body = await c.req.valid("json" as never);
+  create = async (c: Context<AppEnv>) => {
+    const accessToken = requireAccessToken(c);
+    const body = c.req.valid("json" as never) as CreateAppointmentInput;
+    const idempotencyKey = c.req.header("idempotency-key")?.trim();
 
-      const newAppointment = await this.service.create(body);
-
-      return ApiResponse.success(
-        c,
-        newAppointment,
-        "Cita agendada exitosamente",
-        201
-      );
-    } catch (error) {
-      // Manejo específico de errores HTTP lanzados por el servicio (ej: 409 Conflict)
-      if (error instanceof HTTPException) {
-        return ApiResponse.error(c, error.message, null, error.status as any);
-      }
-      // Error genérico
-      return ApiResponse.error(c, "Error al agendar la cita", error, 500);
-    }
-  };
-
-  getAll = async (c: Context) => {
-    // Obtenemos los query params validados (gracias a Zod en el paso 5)
-    // Usamos 'as any' o el tipo inferido de la ruta si lo tuvieras
-    const query = c.req.valid("query" as never);
-
-    const { page, limit, from, to } = query;
-
-    const result = await this.service.findAll(page, limit, from, to);
-
-    // Usamos el nuevo método successPaginated
-    return ApiResponse.successPaginated(c, result);
-  };
-
-  update = async (c: Context) => {
-    const id = c.req.param("id");
-    try {
-      const body = await c.req.valid("json" as never);
-      const updated = await this.service.update(id, body);
-      return ApiResponse.success(c, updated, "Cita actualizada exitosamente");
-    } catch (error) {
-      if (error instanceof HTTPException) {
-        return ApiResponse.error(c, error.message, null, error.status as any);
-      }
-      return ApiResponse.error(c, "Error al actualizar cita", error, 500);
-    }
-  };
-
-  delete = async (c: Context) => {
-    const id = c.req.param("id");
-    try {
-      await this.service.cancel(id);
-      // Devolvemos 200 OK con mensaje de éxito
-      return ApiResponse.success(c, null, "Cita cancelada exitosamente");
-    } catch (error) {
-      if (error instanceof HTTPException) {
-        return ApiResponse.error(c, error.message, null, error.status as any);
-      }
-      return ApiResponse.error(c, "Error al cancelar la cita", error, 500);
-    }
-  };
-
-  getAvailability = async (c: Context) => {
-    const query = await c.req.valid("query" as never);
-    // 👇 Extraemos excludeId
-    const { date, durationMinutes, excludeId } = query;
-
-    // 👇 Lo pasamos al servicio
-    const result = await this.service.getAvailability(
-      date,
-      durationMinutes,
-      excludeId
+    const created = await this.service.createPrivate(
+      body,
+      accessToken,
+      c.get("requestId"),
+      idempotencyKey
     );
-    return ApiResponse.success(c, result);
+    return ApiResponse.success(c, created, "Cita agendada exitosamente", 201);
+  };
+
+  createPublic = async (c: Context<AppEnv>) => {
+    const body = c.req.valid("json" as never) as CreatePublicAppointmentInput;
+    const idempotencyKey = c.req.header("idempotency-key")?.trim();
+
+    const created = await this.service.createPublic(
+      body,
+      c.get("requestId"),
+      idempotencyKey
+    );
+    return ApiResponse.success(c, created, "Cita agendada exitosamente", 201);
+  };
+
+  getAll = async (c: Context<AppEnv>) => {
+    const accessToken = requireAccessToken(c);
+    const query = c.req.valid("query" as never) as ListAppointmentsQuery;
+    const result = await this.service.findAll(
+      accessToken,
+      query.page,
+      query.limit,
+      query.from,
+      query.to,
+      c.get("requestId")
+    );
+    return ApiResponse.successPaginated(c, result, "Success", 200);
+  };
+
+  update = async (c: Context<AppEnv>) => {
+    const accessToken = requireAccessToken(c);
+    const id = assertValidUuid(c.req.param("id"), "id");
+    const body = c.req.valid("json" as never) as UpdateAppointmentInput;
+    const updated = await this.service.update(
+      id,
+      body,
+      accessToken,
+      c.get("requestId")
+    );
+    return ApiResponse.success(c, updated, "Cita actualizada exitosamente", 200);
+  };
+
+  delete = async (c: Context<AppEnv>) => {
+    const accessToken = requireAccessToken(c);
+    const id = assertValidUuid(c.req.param("id"), "id");
+    await this.service.cancel(id, accessToken, c.get("requestId"));
+    return ApiResponse.success(c, null, "Cita cancelada exitosamente", 200);
+  };
+
+  getAvailability = async (c: Context<AppEnv>) => {
+    const query = c.req.valid("query" as never) as AvailabilityQueryInput;
+    const result = await this.service.getAvailability(
+      query.date,
+      query.durationMinutes,
+      query.excludeId,
+      c.get("accessToken"),
+      c.get("requestId")
+    );
+    return ApiResponse.success(c, result, "Success", 200);
   };
 }

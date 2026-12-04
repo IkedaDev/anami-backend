@@ -1,16 +1,15 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { ClientsController } from "./clients.controller";
-import { ClientsService } from "./clients.service";
 import {
-  createClientSchema,
+  clientIdParamSchema,
   clientResponseSchema,
+  createClientSchema,
   updateClientSchema,
 } from "./clients.schema";
+import { ClientsService } from "./clients.service";
 
 const service = new ClientsService();
 const controller = new ClientsController(service);
-
-// --- RUTAS ---
 
 const listRoute = createRoute({
   method: "get",
@@ -46,7 +45,7 @@ const getOneRoute = createRoute({
   tags: ["Clients"],
   summary: "Get client details",
   request: {
-    params: z.object({ id: z.string() }),
+    params: clientIdParamSchema,
   },
   responses: {
     200: {
@@ -61,6 +60,7 @@ const getOneRoute = createRoute({
       },
     },
     404: { description: "Not found" },
+    422: { description: "Invalid UUID" },
   },
 });
 
@@ -97,9 +97,7 @@ const updateRoute = createRoute({
   tags: ["Clients"],
   summary: "Update client information",
   request: {
-    params: z.object({
-      id: z.string().openapi({ example: "0vic6sjo1lhksxadts6462" }),
-    }),
+    params: clientIdParamSchema,
     body: {
       content: {
         "application/json": { schema: updateClientSchema },
@@ -118,13 +116,10 @@ const updateRoute = createRoute({
         },
       },
     },
-    404: {
-      description: "Client not found",
-    },
+    404: { description: "Client not found" },
+    422: { description: "Invalid UUID" },
   },
 });
-
-// --- EXPORTS ---
 
 export const clientRoutes = {
   list: listRoute,

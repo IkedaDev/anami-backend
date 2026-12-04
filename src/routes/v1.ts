@@ -1,58 +1,77 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { ApiResponse } from "../core/api-response";
-
-// Importamos todos tus módulos
-import {
-  healthCheckRoute,
-  healthHandler,
-} from "../modules/health/health.routes";
-import {
-  clientRoutes,
-  clientHandlers,
-} from "../modules/clients/clients.routes";
-import {
-  serviceRoutes,
-  serviceHandlers,
-} from "../modules/services/services.routes";
-import {
-  appointmentRoutes,
-  appointmentHandlers,
-} from "../modules/appointments/appointments.routes";
-import { protect } from "../middlewares/auth.middleware";
-import { authRoutes, authHandlers } from "../modules/auth/auth.routes";
+import type { AppEnv } from "../core/types";
+import { optionalAuth, protect } from "../middlewares/auth.middleware";
 import {
   authLimiter,
   generalLimiter,
+  publicBookingLimiter,
 } from "../middlewares/rate-limit.middleware";
+import {
+  appointmentHandlers,
+  appointmentRoutes,
+} from "../modules/appointments/appointments.routes";
+import { authHandlers, authRoutes } from "../modules/auth/auth.routes";
+import { clientHandlers, clientRoutes } from "../modules/clients/clients.routes";
+import { healthCheckRoute, healthHandler } from "../modules/health/health.routes";
+import { reportHandlers, reportRoutes } from "../modules/reports/reports.routes";
+import {
+  serviceHandlers,
+  serviceRoutes,
+} from "../modules/services/services.routes";
 
-// Creamos una "mini-app" solo para la versión 1
-const v1 = new OpenAPIHono({
+const v1 = new OpenAPIHono<AppEnv>({
   defaultHook: (result, c) => {
     if (!result.success) {
+      const hasUuidIssue = result.error.issues.some((issue) => {
+        const msg = issue.message.toLowerCase();
+        return msg.includes("uuid");
+      });
+
+      const status = hasUuidIssue ? 422 : 400;
+      const issues = result.error.issues.map((issue) => ({
+        field: issue.path.join("."),
+        message: issue.message,
+        code: issue.code,
+      }));
+
       return ApiResponse.error(
         c,
-        "Error de Validación (Datos inválidos)",
-        result.error,
-        400
+        hasUuidIssue
+          ? "Error de Validación (UUID inválido)"
+          : "Error de Validación (Datos inválidos)",
+        issues,
+        status
       );
     }
   },
 });
 
-// --- REGISTRO DE RUTAS V1 ---
-
+// Rate limiter general
+v1.onError((err, c) => ApiResponse.handleError(c, err));
 v1.use("/*", generalLimiter);
 
-// Health
+// --- RUTAS PÚBLICAS (Web / AnamiCalendar / Auth) ---
+
 v1.openapi(healthCheckRoute, healthHandler);
 
 v1.use("/auth/login", authLimiter);
+v1.use("/auth/refresh", authLimiter);
+v1.use("/auth/renew", authLimiter);
 v1.openapi(authRoutes.login, authHandlers.login);
+v1.openapi(authRoutes.refresh, authHandlers.refresh);
+v1.openapi(authRoutes.renew, authHandlers.renew);
+v1.openapi(authRoutes.logout, authHandlers.logout);
 
 v1.openapi(serviceRoutes.list, serviceHandlers.list);
-v1.openapi(appointmentRoutes.list, appointmentHandlers.list);
+
+v1.use("/appointments/availability", optionalAuth);
 v1.openapi(appointmentRoutes.availability, appointmentHandlers.availability);
 
+v1.use("/public/appointments", publicBookingLimiter);
+v1.openapi(appointmentRoutes.createPublic, appointmentHandlers.createPublic);
+
+// --- BARRERA PRIVADA (App Mobile: exclusivamente Bearer JWT) ---
 v1.use("/*", protect);
 
 // Clients
@@ -61,14 +80,13 @@ v1.openapi(clientRoutes.getOne, clientHandlers.getOne);
 v1.openapi(clientRoutes.create, clientHandlers.create);
 v1.openapi(clientRoutes.update, clientHandlers.update);
 
-// Services
-// v1.openapi(serviceRoutes.create, serviceHandlers.create);
-// v1.openapi(serviceRoutes.update, serviceHandlers.update);
-// v1.openapi(serviceRoutes.delete, serviceHandlers.delete);
-
-// Appointments
+// Appointments (Privadas)
+v1.openapi(appointmentRoutes.list, appointmentHandlers.list);
 v1.openapi(appointmentRoutes.create, appointmentHandlers.create);
 v1.openapi(appointmentRoutes.update, appointmentHandlers.update);
 v1.openapi(appointmentRoutes.delete, appointmentHandlers.delete);
+
+// Reports
+v1.openapi(reportRoutes.financial, reportHandlers.financial);
 
 export default v1;

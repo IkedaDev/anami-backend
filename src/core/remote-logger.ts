@@ -3,25 +3,21 @@ import "dotenv/config";
 interface LogPayload {
   level: "INFO" | "WARN" | "ERROR";
   message: string;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
   ip?: string;
 }
 
-export const sendRemoteLog = (payload: LogPayload) => {
+export const sendRemoteLog = (payload: LogPayload): void => {
   const url = process.env.LOGGER_SERVICE_URL;
   const apiKey = process.env.LOGGER_API_KEY;
 
-  // Mapeamos NODE_ENV a los valores que espera tu ilogger
-  // (DEVELOPMENT, STAGING, PRODUCTION)
-  const rawEnv = process.env.NODE_ENV || "development";
-  const environment = rawEnv.toUpperCase();
-
   if (!url || !apiKey) {
-    console.warn("⚠️ Logger no configurado (Falta URL o API KEY)");
     return;
   }
 
-  // No usamos 'await' para no bloquear la respuesta al usuario (Non-blocking)
+  const rawEnv = process.env.NODE_ENV || "development";
+  const environment = rawEnv.toUpperCase();
+
   fetch(url, {
     method: "POST",
     headers: {
@@ -29,15 +25,16 @@ export const sendRemoteLog = (payload: LogPayload) => {
       "x-api-key": apiKey,
     },
     body: JSON.stringify({
-      projectId: "anami-backend", // Identificador fijo de este proyecto
-      environment: environment, // "PRODUCTION", etc.
+      projectId: "anami-backend",
+      environment,
       level: payload.level,
       message: payload.message,
       metadata: payload.metadata,
       ip: payload.ip,
     }),
-  }).catch((err) => {
-    // Si el logger falla, no queremos romper nuestra app, solo lo mostramos en consola
-    console.error("❌ Error enviando log remoto:", err.message);
+    signal: AbortSignal.timeout(3000),
+  }).catch((err: unknown) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error("Error enviando log remoto:", msg);
   });
 };
