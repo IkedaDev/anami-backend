@@ -17,7 +17,7 @@ BFF **100% stateless** (sin Prisma ni base de datos propia) en **TypeScript + Ho
 
 ```text
 src/
-├── index.ts / server.ts              # Bootstrap Node/Hono, CORS, OpenAPI (/doc), Scalar (/reference)
+├── index.ts / server.ts              # Bootstrap Node/Hono, CORS, OpenAPI (/doc), Swagger UI (/reference)
 ├── config/env.ts                     # Validación Zod de variables de entorno
 ├── core/                             # api-response, pagination, types, validators (UUID 422), remote-logger
 ├── infrastructure/ikeda/             # ikeda.client.ts, ikeda.types.ts, ikeda.errors.ts
@@ -39,7 +39,7 @@ tests/
 
 | Acceso / Auth | Método y Ruta | Destino en `ikeda-monolith` |
 | :--- | :--- | :--- |
-| Sistema | `GET /doc`, `GET /reference`, `GET /v1/health` | Local (OpenAPI / Scalar / Health) |
+| Sistema | `GET /doc`, `GET /reference`, `GET /v1/health` | Local (OpenAPI / Swagger UI / Health) |
 | Pública (sin API Key) | `POST /v1/auth/login` (`authLimiter`) | `POST /identity/v1/auth/login` |
 | Pública (sin API Key) | `POST /v1/auth/refresh`, `POST /v1/auth/renew` (`authLimiter`) | `POST /identity/v1/auth/refresh` |
 | Pública (sin API Key) | `POST /v1/auth/logout` | `POST /identity/v1/auth/logout` |
@@ -65,7 +65,7 @@ tests/
 | `IKEDA_TIMEOUT_MS` | No | `10000` | Timeout HTTP (`AbortSignal.timeout`) en ms hacia `ikeda-monolith`. |
 | `PORT` | No | `3000` | Puerto del servidor HTTP. |
 | `NODE_ENV` | No | `development` | Entorno (`development` / `staging` / `production` / `test`). |
-| `API_PUBLIC_PATH` | No | `""` | Prefijo público para documentación OpenAPI/Scalar. |
+| `API_PUBLIC_PATH` | No | `""` | Prefijo público para documentación OpenAPI/Swagger UI. |
 | `CORS_ALLOWED_ORIGINS` | No | — | Orígenes CORS adicionales separados por coma. |
 | `LOGGER_SERVICE_URL` | No | — | Endpoint opcional para envío remoto de errores 4xx/5xx. |
 | `LOGGER_API_KEY` | No | — | API Key del logger remoto. |

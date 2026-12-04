@@ -81,7 +81,10 @@ export const httpLogger = createMiddleware<AppEnv>(async (c, next) => {
 
   const requestContext = {
     body: capturedBody,
-    query: Object.keys(queryParams).length > 0 ? queryParams : undefined,
+    query:
+      Object.keys(queryParams).length > 0
+        ? redactSensitive(queryParams)
+        : undefined,
     params: Object.keys(pathParams).length > 0 ? pathParams : undefined,
   };
 

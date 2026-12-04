@@ -1,5 +1,8 @@
 import type { IkedaBooking } from "../../infrastructure/ikeda/ikeda.types";
-import type { AppointmentResponseDTO } from "./appointments.schema";
+import type {
+  AppointmentResponseDTO,
+  PublicAppointmentResponseDTO,
+} from "./appointments.schema";
 import { extractAnamiMetadata } from "./pricing";
 
 export function mapBookingToAppointment(
@@ -31,4 +34,12 @@ export function mapBookingToAppointment(
       priceAtTime: item.unit_price_snapshot,
     })),
   };
+}
+
+export function toPublicAppointment(
+  appointment: AppointmentResponseDTO
+): PublicAppointmentResponseDTO {
+  const { anamiShare: _anamiShare, hotelShare: _hotelShare, ...publicData } =
+    appointment;
+  return publicData;
 }

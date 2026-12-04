@@ -83,6 +83,11 @@ export const appointmentResponseSchema = z.object({
   ),
 });
 
+export const publicAppointmentResponseSchema = appointmentResponseSchema.omit({
+  anamiShare: true,
+  hotelShare: true,
+});
+
 export const availabilityQuerySchema = z.object({
   date: z
     .string()
@@ -111,4 +116,5 @@ export type CreateAppointmentInput = z.infer<typeof createAppointmentSchema>;
 export type CreatePublicAppointmentInput = z.infer<typeof createPublicAppointmentSchema>;
 export type UpdateAppointmentInput = z.infer<typeof updateAppointmentSchema>;
 export type AppointmentResponseDTO = z.infer<typeof appointmentResponseSchema>;
+export type PublicAppointmentResponseDTO = z.infer<typeof publicAppointmentResponseSchema>;
 export type AvailabilityQueryInput = z.infer<typeof availabilityQuerySchema>;

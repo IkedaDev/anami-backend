@@ -13,11 +13,15 @@ import type {
   IkedaClient,
   IkedaFilterNode,
 } from "../../infrastructure/ikeda/ikeda.types";
-import { mapBookingToAppointment } from "./appointments.mapper";
+import {
+  mapBookingToAppointment,
+  toPublicAppointment,
+} from "./appointments.mapper";
 import type {
   AppointmentResponseDTO,
   CreateAppointmentInput,
   CreatePublicAppointmentInput,
+  PublicAppointmentResponseDTO,
   UpdateAppointmentInput,
 } from "./appointments.schema";
 import { calculateAppointmentPricing, extractAnamiMetadata } from "./pricing";
@@ -231,7 +235,7 @@ export class AppointmentsService {
     data: CreatePublicAppointmentInput,
     requestId?: string,
     idempotencyKey?: string
-  ): Promise<AppointmentResponseDTO> {
+  ): Promise<PublicAppointmentResponseDTO> {
     const ctx: IkedaRequestContext = {
       auth: { type: "apiKey" },
       requestId,
@@ -239,7 +243,7 @@ export class AppointmentsService {
 
     const client = await this.findOrCreatePublicClient(data.client, ctx);
 
-    return this.orchestrateCreation({
+    const created = await this.orchestrateCreation({
       clientId: client.id,
       clientFullName: client.full_name,
       startsAtIso: data.startsAt,
@@ -248,6 +252,8 @@ export class AppointmentsService {
       ctx,
       idempotencyKey,
     });
+
+    return toPublicAppointment(created);
   }
 
   async findAll(
@@ -336,62 +342,6 @@ export class AppointmentsService {
 
     const currentRes = await this.client.getBooking(id, ctx);
     const current = currentRes.data;
-    const currentMeta = extractAnamiMetadata(
-      current.metadata,
-      current.total_price
-    );
-
-    const requestedLocationType = data.locationType ?? currentMeta.location_type;
-    const startsAtDate = data.startsAt
-      ? new Date(data.startsAt)
-      : new Date(current.starts_at);
-
-    const idsToUse =
-      data.serviceIds ?? current.items.map((item) => item.catalog_item_id);
-    if (idsToUse.length === 0) {
-      throw new HTTPException(400, {
-        message: "Debe seleccionar al menos un servicio.",
-      });
-    }
-
-    const catalogItems = await this.fetchAndValidateCatalogItems(idsToUse, ctx);
-
-    const pricing = calculateAppointmentPricing({
-      catalogItems,
-      hotelServiceIds: new Set(env.IKEDA_HOTEL_SERVICE_IDS),
-      requestedLocationType,
-    });
-
-    const startsAt = startsAtDate.toISOString();
-    const endsAt = new Date(
-      startsAtDate.getTime() + pricing.durationMinutes * 60_000
-    ).toISOString();
-
-    const timeChanged =
-      startsAt !== current.starts_at || endsAt !== current.ends_at;
-
-    // Update calendar event if time changed and appointment is not being cancelled
-    if (
-      timeChanged &&
-      current.event_id &&
-      data.status !== "CANCELLED" &&
-      current.status !== "CANCELLED"
-    ) {
-      try {
-        await this.client.updateEvent(
-          current.event_id,
-          { starts_at: startsAt, ends_at: endsAt },
-          ctx
-        );
-      } catch (error: unknown) {
-        if (error instanceof IkedaApiError && error.status === 409) {
-          throw new HTTPException(409, {
-            message: "El horario seleccionado ya está ocupado.",
-          });
-        }
-        throw error;
-      }
-    }
 
     const hasDetailChanges =
       data.startsAt !== undefined ||
@@ -402,19 +352,104 @@ export class AppointmentsService {
     let latestBooking = current;
 
     if (hasDetailChanges) {
-      const updatedRes = await this.client.updateBooking(
-        id,
-        {
-          starts_at: startsAt,
-          ends_at: endsAt,
-          timezone: ANAMI_TIMEZONE,
-          notes: data.notes ?? current.notes ?? undefined,
-          items: pricing.bookingItems,
-          metadata: pricing.metadata,
-        },
+      const currentMeta = extractAnamiMetadata(
+        current.metadata,
+        current.total_price
+      );
+
+      const requestedLocationType =
+        data.locationType ?? currentMeta.location_type;
+      const startsAtDate = data.startsAt
+        ? new Date(data.startsAt)
+        : new Date(current.starts_at);
+
+      const idsToUse =
+        data.serviceIds ?? current.items.map((item) => item.catalog_item_id);
+      if (idsToUse.length === 0) {
+        throw new HTTPException(400, {
+          message: "Debe seleccionar al menos un servicio.",
+        });
+      }
+
+      const catalogItems = await this.fetchAndValidateCatalogItems(
+        idsToUse,
         ctx
       );
-      latestBooking = updatedRes.data;
+
+      const pricing = calculateAppointmentPricing({
+        catalogItems,
+        hotelServiceIds: new Set(env.IKEDA_HOTEL_SERVICE_IDS),
+        requestedLocationType,
+      });
+
+      const startsAt = startsAtDate.toISOString();
+      const endsAt = new Date(
+        startsAtDate.getTime() + pricing.durationMinutes * 60_000
+      ).toISOString();
+
+      const timeChanged =
+        startsAt !== current.starts_at || endsAt !== current.ends_at;
+
+      let eventUpdated = false;
+
+      // Update calendar event if time changed and appointment is not being cancelled
+      if (
+        timeChanged &&
+        current.event_id &&
+        data.status !== "CANCELLED" &&
+        current.status !== "CANCELLED"
+      ) {
+        try {
+          await this.client.updateEvent(
+            current.event_id,
+            { starts_at: startsAt, ends_at: endsAt },
+            ctx
+          );
+          eventUpdated = true;
+        } catch (error: unknown) {
+          if (error instanceof IkedaApiError && error.status === 409) {
+            throw new HTTPException(409, {
+              message: "El horario seleccionado ya está ocupado.",
+            });
+          }
+          throw error;
+        }
+      }
+
+      try {
+        const updatedRes = await this.client.updateBooking(
+          id,
+          {
+            starts_at: startsAt,
+            ends_at: endsAt,
+            timezone: ANAMI_TIMEZONE,
+            notes: data.notes ?? current.notes ?? undefined,
+            items: pricing.bookingItems,
+            metadata: pricing.metadata,
+          },
+          ctx
+        );
+        latestBooking = updatedRes.data;
+      } catch (bookingError: unknown) {
+        if (eventUpdated && current.event_id) {
+          try {
+            await this.client.updateEvent(
+              current.event_id,
+              { starts_at: current.starts_at, ends_at: current.ends_at },
+              ctx
+            );
+          } catch (compError: unknown) {
+            const compMsg =
+              compError instanceof Error
+                ? compError.message
+                : String(compError);
+            console.error(
+              `[Compensation Failed] Could not revert event ${current.event_id}: ${compMsg}`
+            );
+          }
+        }
+        throw bookingError;
+      }
     }
 
     if (data.status && data.status !== latestBooking.status) {

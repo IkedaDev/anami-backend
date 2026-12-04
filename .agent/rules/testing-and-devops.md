@@ -20,7 +20,7 @@ Los tests corren con **Vitest** (`vitest.config.ts`) sin base de datos ni servic
 
 - **Package manager:** `pnpm` (`packageManager: "pnpm@11.1.3"`). Prohibido mezclar `yarn.lock` o `package-lock.json`.
 - `pnpm-workspace.yaml` autoriza `allowBuilds: { esbuild: true }` (requerido por `tsx` y `vitest` en `pnpm` v11).
-- Mantener actualizados los esquemas `@hono/zod-openapi` en cada `*.routes.ts` para que `GET /doc` y `GET /reference` (Scalar) reflejen el contrato real.
+- Mantener actualizados los esquemas `@hono/zod-openapi` en cada `*.routes.ts` para que `GET /doc` y `GET /reference` (Swagger UI vía `@hono/swagger-ui`) reflejen el contrato real.
 
 ## 3. Docker y Flujo GitOps
 

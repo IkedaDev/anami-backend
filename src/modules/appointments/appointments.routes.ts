@@ -8,6 +8,7 @@ import {
   availabilityResponseSchema,
   createAppointmentSchema,
   createPublicAppointmentSchema,
+  publicAppointmentResponseSchema,
   updateAppointmentSchema,
 } from "./appointments.schema";
 import { AppointmentsService } from "./appointments.service";
@@ -68,7 +69,7 @@ const createPublicRouteDef = createRoute({
         "application/json": {
           schema: z.object({
             success: z.boolean(),
-            data: appointmentResponseSchema,
+            data: publicAppointmentResponseSchema,
           }),
         },
       },

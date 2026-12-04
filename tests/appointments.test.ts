@@ -495,6 +495,11 @@ describe("Appointments Orchestration, Compensation & Availability", () => {
     });
 
     expect(res.status).toBe(201);
+    const json = await res.json();
+    expect(json.success).toBe(true);
+    expect(json.data.totalPrice).toBe(17000);
+    expect(json.data).not.toHaveProperty("anamiShare");
+    expect(json.data).not.toHaveProperty("hotelShare");
     // Did NOT create a duplicate client
     expect(
       calls.some((c) => c.method === "POST" && c.path === "/crm/v1/clients")
@@ -598,5 +603,200 @@ describe("Appointments Orchestration, Compensation & Availability", () => {
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.data.availableSlots).toContain("10:00");
+  });
+
+  it("PATCH /v1/appointments/:id with status-only skips catalog-api and detail updates", async () => {
+    const existingBooking = {
+      id: TEST_IDS.bookingId,
+      tenant_id: TEST_IDS.tenantId,
+      booking_code: "BK-20261210-old001",
+      client_id: TEST_IDS.clientId,
+      calendar_id: TEST_ENV.IKEDA_DEFAULT_CALENDAR_ID,
+      event_id: TEST_IDS.eventId,
+      starts_at: "2026-12-10T14:00:00.000Z",
+      ends_at: "2026-12-10T14:40:00.000Z",
+      timezone: "America/Santiago",
+      status: "SCHEDULED",
+      subtotal: 17000,
+      tax_total: 0,
+      total_price: 17000,
+      total_duration_minutes: 40,
+      currency: "CLP",
+      notes: null,
+      cancellation_reason: null,
+      cancelled_at: null,
+      completed_at: null,
+      metadata: {
+        location_type: "PARTICULAR",
+        anami_share: 17000,
+        hotel_share: 0,
+      },
+      created_by: TEST_IDS.userId,
+      updated_by: null,
+      items: [
+        {
+          id: "99999999-9999-4999-8999-999999999999",
+          catalog_item_id: TEST_IDS.serviceDescontracturanteId,
+          variant_id: null,
+          sku_snapshot: null,
+          name_snapshot: "Masaje Descontracturante",
+          quantity: 1,
+          unit_price_snapshot: 17000,
+          duration_minutes_snapshot: 40,
+          buffer_minutes_snapshot: 0,
+          metadata: {},
+        },
+      ],
+      created_at: "2026-12-04T12:00:00Z",
+      updated_at: "2026-12-04T12:00:00Z",
+      deleted_at: null,
+    };
+
+    const { calls } = installFetchMock((call) => {
+      if (
+        call.method === "GET" &&
+        call.path === `/bookings/v1/bookings/${TEST_IDS.bookingId}`
+      ) {
+        return ikedaOk(existingBooking);
+      }
+      if (
+        call.method === "PATCH" &&
+        call.path === `/bookings/v1/bookings/${TEST_IDS.bookingId}/status`
+      ) {
+        return ikedaOk({ ...existingBooking, status: "COMPLETED" });
+      }
+      if (
+        call.method === "GET" &&
+        call.path === `/crm/v1/clients/${TEST_IDS.clientId}`
+      ) {
+        return ikedaOk(mockClient);
+      }
+      return ikedaError(500, `Unexpected call ${call.method} ${call.path}`);
+    });
+
+    const res = await app.request(`/v1/appointments/${TEST_IDS.bookingId}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${FAKE_JWT}`,
+      },
+      body: JSON.stringify({ status: "COMPLETED" }),
+    });
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.data.status).toBe("COMPLETED");
+    expect(calls.some((c) => c.path.startsWith("/catalog"))).toBe(false);
+    expect(calls.some((c) => c.path.startsWith("/events"))).toBe(false);
+    expect(
+      calls.some(
+        (c) =>
+          c.method === "PATCH" &&
+          c.path === `/bookings/v1/bookings/${TEST_IDS.bookingId}`
+      )
+    ).toBe(false);
+  });
+
+  it("COMPENSATION: PATCH /v1/appointments/:id reverts event time in events-api when updateBooking fails", async () => {
+    const originalStart = "2026-12-10T14:00:00.000Z";
+    const originalEnd = "2026-12-10T14:40:00.000Z";
+    const newStart = "2026-12-10T16:00:00.000Z";
+
+    const existingBooking = {
+      id: TEST_IDS.bookingId,
+      tenant_id: TEST_IDS.tenantId,
+      booking_code: "BK-20261210-resch01",
+      client_id: TEST_IDS.clientId,
+      calendar_id: TEST_ENV.IKEDA_DEFAULT_CALENDAR_ID,
+      event_id: TEST_IDS.eventId,
+      starts_at: originalStart,
+      ends_at: originalEnd,
+      timezone: "America/Santiago",
+      status: "SCHEDULED",
+      subtotal: 17000,
+      tax_total: 0,
+      total_price: 17000,
+      total_duration_minutes: 40,
+      currency: "CLP",
+      notes: null,
+      cancellation_reason: null,
+      cancelled_at: null,
+      completed_at: null,
+      metadata: {
+        location_type: "PARTICULAR",
+        anami_share: 17000,
+        hotel_share: 0,
+      },
+      created_by: TEST_IDS.userId,
+      updated_by: null,
+      items: [
+        {
+          id: "99999999-9999-4999-8999-999999999999",
+          catalog_item_id: TEST_IDS.serviceDescontracturanteId,
+          variant_id: null,
+          sku_snapshot: null,
+          name_snapshot: "Masaje Descontracturante",
+          quantity: 1,
+          unit_price_snapshot: 17000,
+          duration_minutes_snapshot: 40,
+          buffer_minutes_snapshot: 0,
+          metadata: {},
+        },
+      ],
+      created_at: "2026-12-04T12:00:00Z",
+      updated_at: "2026-12-04T12:00:00Z",
+      deleted_at: null,
+    };
+
+    const { calls } = installFetchMock((call) => {
+      if (
+        call.method === "GET" &&
+        call.path === `/bookings/v1/bookings/${TEST_IDS.bookingId}`
+      ) {
+        return ikedaOk(existingBooking);
+      }
+      if (call.method === "POST" && call.path === "/catalog/v1/items/batch") {
+        return ikedaOk([mockCatalogItem]);
+      }
+      if (
+        call.method === "PATCH" &&
+        call.path === `/events/v1/events/${TEST_IDS.eventId}`
+      ) {
+        return ikedaOk({ id: TEST_IDS.eventId });
+      }
+      if (
+        call.method === "PATCH" &&
+        call.path === `/bookings/v1/bookings/${TEST_IDS.bookingId}`
+      ) {
+        return ikedaError(409, "Booking is in a terminal state");
+      }
+      return ikedaError(404, `Unhandled ${call.method} ${call.path}`);
+    });
+
+    const res = await app.request(`/v1/appointments/${TEST_IDS.bookingId}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${FAKE_JWT}`,
+      },
+      body: JSON.stringify({ startsAt: newStart }),
+    });
+
+    expect(res.status).toBe(409);
+
+    const eventPatchCalls = calls.filter(
+      (c) =>
+        c.method === "PATCH" &&
+        c.path === `/events/v1/events/${TEST_IDS.eventId}`
+    );
+    expect(eventPatchCalls).toHaveLength(2);
+    expect(eventPatchCalls[0].body).toEqual({
+      starts_at: newStart,
+      ends_at: "2026-12-10T16:40:00.000Z",
+    });
+    expect(eventPatchCalls[1].body).toEqual({
+      starts_at: originalStart,
+      ends_at: originalEnd,
+    });
   });
 });
