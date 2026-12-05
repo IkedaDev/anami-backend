@@ -1,7 +1,13 @@
 import { ikedaClient, IkedaHttpClient } from "../../infrastructure/ikeda/ikeda.client";
-import type { IkedaClient, IkedaCriteria } from "../../infrastructure/ikeda/ikeda.types";
+import type {
+  IkedaClient,
+  IkedaClientTag,
+  IkedaCriteria,
+  IkedaFilterNode,
+} from "../../infrastructure/ikeda/ikeda.types";
 import type {
   ClientResponseDTO,
+  ClientTagDTO,
   CreateClientDTO,
   UpdateClientDTO,
 } from "./clients.schema";
@@ -15,7 +21,18 @@ export function mapClientFromIkeda(client: IkedaClient): ClientResponseDTO {
     address: client.address,
     rut: client.tax_id,
     notes: client.notes,
+    tags: Array.isArray(client.tags) ? client.tags : [],
     createdAt: client.created_at,
+  };
+}
+
+export function mapClientTagFromIkeda(tag: IkedaClientTag): ClientTagDTO {
+  return {
+    id: tag.id,
+    name: tag.name,
+    tone: tag.tone,
+    createdAt: tag.created_at,
+    updatedAt: tag.updated_at,
   };
 }
 
@@ -25,22 +42,40 @@ export class ClientsService {
   async findAll(
     accessToken: string,
     query?: string,
+    tag?: string,
     requestId?: string
   ): Promise<ClientResponseDTO[]> {
     const trimmed = query?.trim();
+    const trimmedTag = tag?.trim();
     const criteria: IkedaCriteria = {
       orderBy: [{ field: "full_name", direction: "asc" }],
       pagination: { page: 1, limit: 100 },
     };
 
+    const andConditions: IkedaFilterNode[] = [];
+
     if (trimmed) {
-      criteria.filter = {
+      andConditions.push({
         or: [
           { field: "full_name", operator: "contains", value: trimmed },
           { field: "tax_id", operator: "contains", value: trimmed },
           { field: "email", operator: "contains", value: trimmed },
         ],
-      };
+      });
+    }
+
+    if (trimmedTag) {
+      andConditions.push({
+        field: "tags",
+        operator: "contains",
+        value: trimmedTag,
+      });
+    }
+
+    if (andConditions.length === 1 && "or" in andConditions[0]) {
+      criteria.filter = andConditions[0];
+    } else if (andConditions.length > 0) {
+      criteria.filter = { and: andConditions };
     }
 
     const res = await this.client.searchClients(criteria, {
@@ -49,6 +84,17 @@ export class ClientsService {
     });
 
     return res.data.map(mapClientFromIkeda);
+  }
+
+  async listTags(
+    accessToken: string,
+    requestId?: string
+  ): Promise<ClientTagDTO[]> {
+    const res = await this.client.listClientTags({
+      auth: { type: "bearer", token: accessToken },
+      requestId,
+    });
+    return res.data.map(mapClientTagFromIkeda);
   }
 
   async findOne(
@@ -76,6 +122,7 @@ export class ClientsService {
         address: data.address,
         tax_id: data.rut,
         notes: data.notes,
+        tags: data.tags,
       },
       {
         auth: { type: "bearer", token: accessToken },
@@ -100,6 +147,7 @@ export class ClientsService {
         address: data.address,
         tax_id: data.rut,
         notes: data.notes,
+        tags: data.tags,
       },
       {
         auth: { type: "bearer", token: accessToken },

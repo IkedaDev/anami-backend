@@ -5,8 +5,10 @@ import type {
   IkedaApiResponse,
   IkedaAuthTokenResponse,
   IkedaBooking,
+  IkedaCalendar,
   IkedaCatalogItem,
   IkedaClient,
+  IkedaClientTag,
   IkedaCreateBookingCommand,
   IkedaCreateClientCommand,
   IkedaCreateEventCommand,
@@ -251,6 +253,16 @@ export class IkedaHttpClient {
     );
   }
 
+  async listClientTags(
+    ctx: IkedaRequestContext
+  ): Promise<IkedaApiResponse<IkedaClientTag[]>> {
+    return this.request<IkedaApiResponse<IkedaClientTag[]>>(
+      "GET",
+      "/crm/v1/tags",
+      ctx
+    );
+  }
+
   // --- Catalog API (/catalog) ---
 
   async searchCatalogItems(
@@ -281,6 +293,18 @@ export class IkedaHttpClient {
   }
 
   // --- Events API (/events) ---
+
+  async getCalendar(
+    id: string,
+    ctx: IkedaRequestContext
+  ): Promise<IkedaApiResponse<IkedaCalendar>> {
+    assertValidUuid(id, "calendar_id");
+    return this.request<IkedaApiResponse<IkedaCalendar>>(
+      "GET",
+      `/events/v1/calendars/${encodePathParam(id)}`,
+      ctx
+    );
+  }
 
   async listEvents(
     params: { calendar_id: string; starts_at: string; ends_at: string },

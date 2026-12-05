@@ -3,6 +3,7 @@ import { ClientsController } from "./clients.controller";
 import {
   clientIdParamSchema,
   clientResponseSchema,
+  clientTagResponseSchema,
   createClientSchema,
   updateClientSchema,
 } from "./clients.schema";
@@ -22,6 +23,10 @@ const listRoute = createRoute({
         .string()
         .optional()
         .openapi({ description: "Search by name, rut or email" }),
+      tag: z
+        .string()
+        .optional()
+        .openapi({ description: "Filter clients by tag name" }),
     }),
   },
   responses: {
@@ -121,8 +126,32 @@ const updateRoute = createRoute({
   },
 });
 
+const listTagsRoute = createRoute({
+  method: "get",
+  path: "/clients/tags",
+  tags: ["Clients"],
+  summary: "List tenant client tags catalog",
+  description:
+    "Returns all client tags configured for the authenticated tenant from crm-api.",
+  responses: {
+    200: {
+      description: "List of client tags",
+      content: {
+        "application/json": {
+          schema: z.object({
+            success: z.boolean(),
+            data: z.array(clientTagResponseSchema),
+          }),
+        },
+      },
+    },
+    401: { description: "Unauthorized" },
+  },
+});
+
 export const clientRoutes = {
   list: listRoute,
+  listTags: listTagsRoute,
   getOne: getOneRoute,
   create: createRouteDef,
   update: updateRoute,
@@ -130,6 +159,7 @@ export const clientRoutes = {
 
 export const clientHandlers = {
   list: controller.getAll,
+  listTags: controller.listTags,
   getOne: controller.getOne,
   create: controller.create,
   update: controller.update,

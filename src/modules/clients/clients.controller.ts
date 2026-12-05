@@ -11,12 +11,20 @@ export class ClientsController {
   getAll = async (c: Context<AppEnv>) => {
     const accessToken = requireAccessToken(c);
     const query = c.req.query("q");
+    const tag = c.req.query("tag");
     const clients = await this.service.findAll(
       accessToken,
       query,
+      tag,
       c.get("requestId")
     );
     return ApiResponse.success(c, clients, "Success", 200);
+  };
+
+  listTags = async (c: Context<AppEnv>) => {
+    const accessToken = requireAccessToken(c);
+    const tags = await this.service.listTags(accessToken, c.get("requestId"));
+    return ApiResponse.success(c, tags, "Success", 200);
   };
 
   getOne = async (c: Context<AppEnv>) => {

@@ -6,6 +6,7 @@ import type {
   AvailabilityQueryInput,
   CreateAppointmentInput,
   CreatePublicAppointmentInput,
+  PublicScheduleQueryInput,
   UpdateAppointmentInput,
 } from "./appointments.schema";
 import { AppointmentsService } from "./appointments.service";
@@ -87,6 +88,17 @@ export class AppointmentsController {
       query.durationMinutes,
       query.excludeId,
       c.get("accessToken"),
+      c.get("requestId"),
+      query.includePast === "true"
+    );
+    return ApiResponse.success(c, result, "Success", 200);
+  };
+
+  getPublicSchedule = async (c: Context<AppEnv>) => {
+    const query = c.req.valid("query" as never) as PublicScheduleQueryInput;
+    const result = await this.service.getPublicSchedule(
+      query.from,
+      query.to,
       c.get("requestId")
     );
     return ApiResponse.success(c, result, "Success", 200);

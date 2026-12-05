@@ -22,9 +22,18 @@ import type {
   CreateAppointmentInput,
   CreatePublicAppointmentInput,
   PublicAppointmentResponseDTO,
+  PublicScheduleResponseDTO,
   UpdateAppointmentInput,
 } from "./appointments.schema";
 import { calculateAppointmentPricing, extractAnamiMetadata } from "./pricing";
+import {
+  buildBusyBlocks,
+  DEFAULT_CALENDAR_TIMEZONE,
+  getCachedCalendar,
+  normalizeWorkingHours,
+  PUBLIC_SCHEDULE_SLOT_INTERVAL_MINUTES,
+  setCachedCalendar,
+} from "./public-schedule";
 
 const ANAMI_TIMEZONE = "America/Santiago";
 const AVAILABILITY_START_HOUR = 8;
@@ -74,8 +83,7 @@ export class AppointmentsService {
     if (orConditions.length > 0) {
       const searchRes = await this.client.searchClients(
         {
-          filter:
-            orConditions.length === 1 ? orConditions[0] : { or: orConditions },
+          filter: { or: orConditions },
           pagination: { page: 1, limit: 1 },
         },
         ctx
@@ -282,7 +290,7 @@ export class AppointmentsService {
 
     const res = await this.client.searchBookings(
       {
-        filter: conditions.length === 1 ? conditions[0] : { and: conditions },
+        filter: { and: conditions },
         orderBy: [{ field: "starts_at", direction: "desc" }],
         pagination: { page, limit },
       },
@@ -290,23 +298,10 @@ export class AppointmentsService {
     );
 
     // Batch-hydrate client names without N+1 queries
-    const uniqueClientIds = Array.from(
-      new Set(res.data.map((booking) => booking.client_id))
+    const clientNames = await this.hydrateClientNames(
+      res.data.map((booking) => booking.client_id),
+      ctx
     );
-    const clientNames = new Map<string, string>();
-
-    if (uniqueClientIds.length > 0) {
-      const clientsRes = await this.client.searchClients(
-        {
-          filter: { field: "id", operator: "in", value: uniqueClientIds },
-          pagination: { page: 1, limit: Math.min(uniqueClientIds.length, 100) },
-        },
-        ctx
-      );
-      for (const client of clientsRes.data) {
-        clientNames.set(client.id, client.full_name);
-      }
-    }
 
     const mapped = res.data.map((booking) =>
       mapBookingToAppointment(
@@ -326,6 +321,34 @@ export class AppointmentsService {
         hasPreviousPage: res.pagination.has_prev_page,
       },
     };
+  }
+
+  private async hydrateClientNames(
+    clientIds: string[],
+    ctx: IkedaRequestContext
+  ): Promise<Map<string, string>> {
+    const clientNames = new Map<string, string>();
+    const uniqueClientIds = Array.from(new Set(clientIds.filter(Boolean)));
+
+    if (uniqueClientIds.length === 0) {
+      return clientNames;
+    }
+
+    const clientsRes = await this.client.searchClients(
+      {
+        filter: {
+          and: [{ field: "id", operator: "in", value: uniqueClientIds }],
+        },
+        pagination: { page: 1, limit: Math.min(uniqueClientIds.length, 100) },
+      },
+      ctx
+    );
+
+    for (const client of clientsRes.data) {
+      clientNames.set(client.id, client.full_name);
+    }
+
+    return clientNames;
   }
 
   async update(
@@ -508,7 +531,8 @@ export class AppointmentsService {
     durationMinutes: number,
     excludeId?: string,
     accessToken?: string,
-    requestId?: string
+    requestId?: string,
+    includePast = false
   ): Promise<{ date: string; availableSlots: string[] }> {
     const env = getEnv();
     const ctx: IkedaRequestContext = {
@@ -559,6 +583,7 @@ export class AppointmentsService {
 
     const availableSlots: string[] = [];
     const nowMs = Date.now();
+    const allowPastSlots = Boolean(excludeId || (includePast && accessToken));
     const limitHourMs = new Date(
       `${dateStr}T${AVAILABILITY_END_HOUR.toString().padStart(2, "0")}:00:00`
     ).getTime();
@@ -569,7 +594,7 @@ export class AppointmentsService {
         const slotStartMs = new Date(`${dateStr}T${timeStr}:00`).getTime();
         const slotEndMs = slotStartMs + durationMinutes * 60_000;
 
-        if (!excludeId && slotStartMs < nowMs) {
+        if (!allowPastSlots && slotStartMs < nowMs) {
           continue;
         }
 
@@ -588,5 +613,58 @@ export class AppointmentsService {
     }
 
     return { date: dateStr, availableSlots };
+  }
+
+  async getPublicSchedule(
+    fromDate: string,
+    toDate: string,
+    requestId?: string
+  ): Promise<PublicScheduleResponseDTO> {
+    const env = getEnv();
+    const calendarId = env.IKEDA_DEFAULT_CALENDAR_ID;
+    const ctx: IkedaRequestContext = {
+      auth: { type: "apiKey" },
+      requestId,
+    };
+
+    // Fetch calendar with 5-minute in-memory TTL cache
+    let calendar = getCachedCalendar(calendarId);
+    if (!calendar) {
+      const calendarRes = await this.client.getCalendar(calendarId, ctx);
+      calendar = calendarRes.data;
+      setCachedCalendar(calendarId, calendar);
+    }
+
+    const timezone = calendar.timezone?.trim() || DEFAULT_CALENDAR_TIMEZONE;
+    const workingHours = normalizeWorkingHours(calendar.working_hours);
+
+    // Widen UTC query window by +/-14h to cover any calendar timezone safely
+    const rangeStartMs = Date.parse(`${fromDate}T00:00:00.000Z`);
+    const rangeEndMs = Date.parse(`${toDate}T23:59:59.999Z`);
+    const queryStart = new Date(rangeStartMs - 14 * 3600_000).toISOString();
+    const queryEnd = new Date(rangeEndMs + 14 * 3600_000).toISOString();
+
+    const eventsRes = await this.client.listEvents(
+      {
+        calendar_id: calendarId,
+        starts_at: queryStart,
+        ends_at: queryEnd,
+      },
+      ctx
+    );
+
+    const busyBlocks = buildBusyBlocks(
+      eventsRes.data,
+      timezone,
+      fromDate,
+      toDate
+    );
+
+    return {
+      timezone,
+      slotIntervalMinutes: PUBLIC_SCHEDULE_SLOT_INTERVAL_MINUTES,
+      workingHours,
+      busyBlocks,
+    };
   }
 }

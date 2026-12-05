@@ -9,6 +9,8 @@ import {
   createAppointmentSchema,
   createPublicAppointmentSchema,
   publicAppointmentResponseSchema,
+  publicScheduleQuerySchema,
+  publicScheduleResponseSchema,
   updateAppointmentSchema,
 } from "./appointments.schema";
 import { AppointmentsService } from "./appointments.service";
@@ -206,6 +208,33 @@ const availabilityRoute = createRoute({
   },
 });
 
+const publicScheduleRoute = createRoute({
+  method: "get",
+  path: "/appointments/public-schedule",
+  tags: ["Public"],
+  security: [],
+  summary: "Get public weekly schedule (working hours + PII-free busy blocks)",
+  description:
+    "Returns calendar timezone, normalized working hours (0=Sunday..6=Saturday) and PII-free busy blocks for a date range up to 14 days.",
+  request: {
+    query: publicScheduleQuerySchema,
+  },
+  responses: {
+    200: {
+      description: "Public weekly schedule",
+      content: {
+        "application/json": {
+          schema: z.object({
+            success: z.boolean(),
+            data: publicScheduleResponseSchema,
+          }),
+        },
+      },
+    },
+    422: { description: "Invalid date format or range exceeds 14 days" },
+  },
+});
+
 export const appointmentRoutes = {
   create: createRouteDef,
   createPublic: createPublicRouteDef,
@@ -213,6 +242,7 @@ export const appointmentRoutes = {
   update: updateRoute,
   delete: deleteRoute,
   availability: availabilityRoute,
+  publicSchedule: publicScheduleRoute,
 };
 
 export const appointmentHandlers = {
@@ -222,4 +252,5 @@ export const appointmentHandlers = {
   update: controller.update,
   delete: controller.delete,
   availability: controller.getAvailability,
+  publicSchedule: controller.getPublicSchedule,
 };

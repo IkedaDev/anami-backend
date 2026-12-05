@@ -799,4 +799,263 @@ describe("Appointments Orchestration, Compensation & Availability", () => {
       ends_at: originalEnd,
     });
   });
+
+  it("GET /v1/appointments with 0 bookings short-circuits client hydration and sends valid FilterGroup Criteria", async () => {
+    const { calls } = installFetchMock((call) => {
+      if (call.method === "POST" && call.path === "/bookings/v1/bookings/search") {
+        return ikedaPaginated([], {
+          page: 1,
+          limit: 10,
+          total_items: 0,
+          total_pages: 0,
+          has_next_page: false,
+          has_prev_page: false,
+        });
+      }
+      return ikedaError(500, `Unexpected call ${call.method} ${call.path}`);
+    });
+
+    const res = await app.request("/v1/appointments", {
+      headers: { Authorization: `Bearer ${FAKE_JWT}` },
+    });
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.success).toBe(true);
+    expect(json.data).toEqual([]);
+    expect(json.meta.total).toBe(0);
+
+    // Must NOT call /crm/v1/clients/search when there are 0 bookings
+    expect(
+      calls.some((c) => c.path === "/crm/v1/clients/search")
+    ).toBe(false);
+
+    // Root filter must always be a FilterGroup ({ and: [...] }), never a bare condition
+    const bookingsCall = calls.find(
+      (c) => c.method === "POST" && c.path === "/bookings/v1/bookings/search"
+    );
+    expect(bookingsCall?.body).toEqual({
+      filter: {
+        and: [{ field: "status", operator: "neq", value: "CANCELLED" }],
+      },
+      orderBy: [{ field: "starts_at", direction: "desc" }],
+      pagination: { page: 1, limit: 10 },
+    });
+  });
+
+  it("GET /v1/appointments hydrates unique clients with valid FilterGroup Criteria (and + operator 'in')", async () => {
+    const secondClientId = "aaaaaaa2-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const secondBookingId = "ccccccc2-cccc-4ccc-8ccc-cccccccccccc";
+    const thirdBookingId = "ccccccc3-cccc-4ccc-8ccc-cccccccccccc";
+
+    const makeBooking = (id: string, clientId: string, startsAt: string) => ({
+      id,
+      tenant_id: TEST_IDS.tenantId,
+      booking_code: `BK-${id.slice(0, 8)}`,
+      client_id: clientId,
+      calendar_id: TEST_ENV.IKEDA_DEFAULT_CALENDAR_ID,
+      event_id: TEST_IDS.eventId,
+      starts_at: startsAt,
+      ends_at: "2026-12-10T14:40:00.000Z",
+      timezone: "America/Santiago",
+      status: "SCHEDULED",
+      subtotal: 17000,
+      tax_total: 0,
+      total_price: 17000,
+      total_duration_minutes: 40,
+      currency: "CLP",
+      notes: null,
+      cancellation_reason: null,
+      cancelled_at: null,
+      completed_at: null,
+      metadata: {
+        location_type: "PARTICULAR",
+        anami_share: 17000,
+        hotel_share: 0,
+      },
+      created_by: TEST_IDS.userId,
+      updated_by: null,
+      items: [
+        {
+          id: "99999999-9999-4999-8999-999999999999",
+          catalog_item_id: TEST_IDS.serviceDescontracturanteId,
+          variant_id: null,
+          sku_snapshot: null,
+          name_snapshot: "Masaje Descontracturante",
+          quantity: 1,
+          unit_price_snapshot: 17000,
+          duration_minutes_snapshot: 40,
+          buffer_minutes_snapshot: 0,
+          metadata: {},
+        },
+      ],
+      created_at: "2026-12-04T12:00:00Z",
+      updated_at: "2026-12-04T12:00:00Z",
+      deleted_at: null,
+    });
+
+    const { calls } = installFetchMock((call) => {
+      if (call.method === "POST" && call.path === "/bookings/v1/bookings/search") {
+        return ikedaPaginated(
+          [
+            makeBooking(TEST_IDS.bookingId, TEST_IDS.clientId, "2026-12-10T14:00:00.000Z"),
+            makeBooking(secondBookingId, secondClientId, "2026-12-10T15:00:00.000Z"),
+            makeBooking(thirdBookingId, TEST_IDS.clientId, "2026-12-10T16:00:00.000Z"),
+          ],
+          {
+            page: 1,
+            limit: 10,
+            total_items: 3,
+            total_pages: 1,
+            has_next_page: false,
+            has_prev_page: false,
+          }
+        );
+      }
+      if (call.method === "POST" && call.path === "/crm/v1/clients/search") {
+        return ikedaPaginated(
+          [
+            mockClient,
+            { ...mockClient, id: secondClientId, full_name: "María López" },
+          ],
+          {
+            page: 1,
+            limit: 2,
+            total_items: 2,
+            total_pages: 1,
+            has_next_page: false,
+            has_prev_page: false,
+          }
+        );
+      }
+      return ikedaError(404, `Unhandled ${call.method} ${call.path}`);
+    });
+
+    const res = await app.request("/v1/appointments?page=1&limit=10", {
+      headers: { Authorization: `Bearer ${FAKE_JWT}` },
+    });
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.success).toBe(true);
+    expect(json.data).toHaveLength(3);
+    expect(json.data[0].client).toEqual({
+      id: TEST_IDS.clientId,
+      fullName: "Juan Alfaro",
+    });
+    expect(json.data[1].client).toEqual({
+      id: secondClientId,
+      fullName: "María López",
+    });
+    expect(json.data[2].client).toEqual({
+      id: TEST_IDS.clientId,
+      fullName: "Juan Alfaro",
+    });
+
+    const clientsSearchCalls = calls.filter(
+      (c) => c.method === "POST" && c.path === "/crm/v1/clients/search"
+    );
+    expect(clientsSearchCalls).toHaveLength(1);
+    expect(clientsSearchCalls[0].body).toEqual({
+      filter: {
+        and: [
+          {
+            field: "id",
+            operator: "in",
+            value: [TEST_IDS.clientId, secondClientId],
+          },
+        ],
+      },
+      pagination: { page: 1, limit: 2 },
+    });
+    expect(clientsSearchCalls[0].headers["authorization"]).toBe(
+      `Bearer ${FAKE_JWT}`
+    );
+    expect(clientsSearchCalls[0].headers["x-api-key"]).toBeUndefined();
+  });
+
+  it("GET /v1/appointments/availability filters past slots by default (includePast=false) and when includePast=true without Bearer", async () => {
+    const pastDate = "2020-05-10";
+
+    installFetchMock((call) => {
+      if (call.method === "GET" && call.path.startsWith("/events/v1/events?")) {
+        return ikedaOk([]);
+      }
+      return ikedaError(404, `Unhandled ${call.method} ${call.path}`);
+    });
+
+    // Default (includePast omitted / false) with Bearer still filters past slots
+    const defaultRes = await app.request(
+      `/v1/appointments/availability?date=${pastDate}&durationMinutes=40`,
+      {
+        headers: { Authorization: `Bearer ${FAKE_JWT}` },
+      }
+    );
+    expect(defaultRes.status).toBe(200);
+    const defaultJson = await defaultRes.json();
+    expect(defaultJson.data.availableSlots).toEqual([]);
+
+    // Explicit includePast=false
+    const explicitFalseRes = await app.request(
+      `/v1/appointments/availability?date=${pastDate}&durationMinutes=40&includePast=false`,
+      {
+        headers: { Authorization: `Bearer ${FAKE_JWT}` },
+      }
+    );
+    expect(explicitFalseRes.status).toBe(200);
+    const explicitFalseJson = await explicitFalseRes.json();
+    expect(explicitFalseJson.data.availableSlots).toEqual([]);
+
+    // Public channel: includePast=true WITHOUT Bearer must still filter past slots
+    const publicRes = await app.request(
+      `/v1/appointments/availability?date=${pastDate}&durationMinutes=40&includePast=true`
+    );
+    expect(publicRes.status).toBe(200);
+    const publicJson = await publicRes.json();
+    expect(publicJson.data.availableSlots).toEqual([]);
+  });
+
+  it("GET /v1/appointments/availability with includePast=true and Bearer returns past slots while excluding blocking events", async () => {
+    const pastDate = "2020-05-10";
+    const lunchStart = new Date(`${pastDate}T13:00:00`).toISOString();
+    const lunchEnd = new Date(`${pastDate}T14:00:00`).toISOString();
+
+    const { calls } = installFetchMock((call) => {
+      if (call.method === "GET" && call.path.startsWith("/events/v1/events?")) {
+        return ikedaOk([
+          {
+            event_id: TEST_IDS.eventId,
+            calendar_id: TEST_ENV.IKEDA_DEFAULT_CALENDAR_ID,
+            title: "Colación",
+            time_range: { starts_at: lunchStart, ends_at: lunchEnd },
+            status: "CONFIRMED",
+            is_recurring: false,
+            is_exception: false,
+          },
+        ]);
+      }
+      return ikedaError(404, `Unhandled ${call.method} ${call.path}`);
+    });
+
+    const res = await app.request(
+      `/v1/appointments/availability?date=${pastDate}&durationMinutes=40&includePast=true`,
+      {
+        headers: { Authorization: `Bearer ${FAKE_JWT}` },
+      }
+    );
+
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.data.date).toBe(pastDate);
+    expect(json.data.availableSlots).toContain("08:00");
+    expect(json.data.availableSlots).toContain("12:20");
+    expect(json.data.availableSlots).toContain("14:00");
+    // Overlaps blocking event "Colación" (13:00-14:00)
+    expect(json.data.availableSlots).not.toContain("12:30");
+    expect(json.data.availableSlots).not.toContain("13:00");
+    expect(json.data.availableSlots).not.toContain("13:50");
+    // Forwarded Bearer only
+    expect(calls[0].headers["authorization"]).toBe(`Bearer ${FAKE_JWT}`);
+    expect(calls[0].headers["x-api-key"]).toBeUndefined();
+  });
 });

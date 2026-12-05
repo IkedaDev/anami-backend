@@ -28,7 +28,10 @@ const v1 = new OpenAPIHono<AppEnv>({
         return msg.includes("uuid");
       });
 
-      const status = hasUuidIssue ? 422 : 400;
+      const isPublicScheduleRoute = c.req.path.endsWith(
+        "/appointments/public-schedule"
+      );
+      const status = hasUuidIssue || isPublicScheduleRoute ? 422 : 400;
       const issues = result.error.issues.map((issue) => ({
         field: issue.path.join("."),
         message: issue.message,
@@ -55,9 +58,9 @@ v1.use("/*", generalLimiter);
 
 v1.openapi(healthCheckRoute, healthHandler);
 
-v1.use("/auth/login", authLimiter);
-v1.use("/auth/refresh", authLimiter);
-v1.use("/auth/renew", authLimiter);
+// v1.use("/auth/login", authLimiter);
+// v1.use("/auth/refresh", authLimiter);
+// v1.use("/auth/renew", authLimiter);
 v1.openapi(authRoutes.login, authHandlers.login);
 v1.openapi(authRoutes.refresh, authHandlers.refresh);
 v1.openapi(authRoutes.renew, authHandlers.renew);
@@ -67,6 +70,7 @@ v1.openapi(serviceRoutes.list, serviceHandlers.list);
 
 v1.use("/appointments/availability", optionalAuth);
 v1.openapi(appointmentRoutes.availability, appointmentHandlers.availability);
+v1.openapi(appointmentRoutes.publicSchedule, appointmentHandlers.publicSchedule);
 
 v1.use("/public/appointments", publicBookingLimiter);
 v1.openapi(appointmentRoutes.createPublic, appointmentHandlers.createPublic);
@@ -76,6 +80,7 @@ v1.use("/*", protect);
 
 // Clients
 v1.openapi(clientRoutes.list, clientHandlers.list);
+v1.openapi(clientRoutes.listTags, clientHandlers.listTags);
 v1.openapi(clientRoutes.getOne, clientHandlers.getOne);
 v1.openapi(clientRoutes.create, clientHandlers.create);
 v1.openapi(clientRoutes.update, clientHandlers.update);

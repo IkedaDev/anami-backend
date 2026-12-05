@@ -49,10 +49,11 @@ export interface IkedaFilterCondition {
   value?: unknown;
 }
 
-export type IkedaFilterNode =
-  | IkedaFilterCondition
+export type IkedaFilterGroup =
   | { and: IkedaFilterNode[] }
   | { or: IkedaFilterNode[] };
+
+export type IkedaFilterNode = IkedaFilterCondition | IkedaFilterGroup;
 
 export interface IkedaOrderBy {
   field: string;
@@ -60,7 +61,7 @@ export interface IkedaOrderBy {
 }
 
 export interface IkedaCriteria {
-  filter?: IkedaFilterNode;
+  filter?: IkedaFilterGroup;
   orderBy?: IkedaOrderBy[];
   pagination?: {
     page?: number;
@@ -146,6 +147,17 @@ export interface IkedaUpdateClientCommand {
   metadata?: Record<string, unknown>;
 }
 
+export type IkedaClientTagTone = "blue" | "green" | "amber" | "red" | "gray";
+
+export interface IkedaClientTag {
+  id: string;
+  tenant_id: string;
+  name: string;
+  tone: IkedaClientTagTone;
+  created_at: string;
+  updated_at: string;
+}
+
 // --- Catalog API ---
 
 export interface IkedaCatalogItemVariant {
@@ -182,6 +194,27 @@ export interface IkedaCatalogItem {
 }
 
 // --- Events API ---
+
+export interface IkedaWorkingHoursBlock {
+  start: string;
+  end: string;
+}
+
+export type IkedaWorkingHoursValue =
+  | Record<string, IkedaWorkingHoursBlock | IkedaWorkingHoursBlock[] | null>
+  | null;
+
+export interface IkedaCalendar {
+  id: string;
+  tenant_id: string;
+  name: string;
+  timezone: string;
+  allow_overlaps: boolean;
+  working_hours: IkedaWorkingHoursValue;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
 
 export type IkedaEventStatus = "CONFIRMED" | "TENTATIVE" | "CANCELLED";
 

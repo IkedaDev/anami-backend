@@ -5,7 +5,7 @@ import type { LoginInput, RefreshTokenInput } from "./auth.schema";
 import { AuthService } from "./auth.service";
 
 export class AuthController {
-  constructor(private readonly service: AuthService) {}
+  constructor(private readonly service: AuthService) { }
 
   login = async (c: Context<AppEnv>) => {
     const body = c.req.valid("json" as never) as LoginInput;
