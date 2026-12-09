@@ -14,6 +14,7 @@ Trabaja estrictamente bajo estas reglas durante toda la sesión:
 
 3. **Invariantes no negociables:**
    - Respeta siempre `.agent/rules/`: BFF 100% stateless (cero Prisma/DB), única URL `IKEDA_API_URL`, frontera estricta de credenciales (jamás `IKEDA_PUBLIC_API_KEY` en rutas privadas ni mezclarla con `Bearer`), compensación obligatoria en `events-api` si falla `bookings-api`, validación UUID (`422`), redacción de secretos en logs y tests stateless sin DB.
+   - **Sincronización obligatoria de contrato:** Cada vez que agregues, modifiques o elimines un endpoint, query param, payload, DTO de respuesta o código de error, **DEBE quedar actualizado en el mismo cambio** tanto el schema OpenAPI/Swagger (`@hono/zod-openapi`) como **`docs/anami-backend-contract.md`** (nuestra fuente de verdad para `anami-app-agenda`).
 
 4. **Validación proporcional:**
    - En cambios pequeños, corre solo `pnpm typecheck` (o el test puntual del módulo afectado).

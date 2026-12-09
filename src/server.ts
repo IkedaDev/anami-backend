@@ -1,8 +1,8 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { swaggerUI } from "@hono/swagger-ui";
-import "dotenv/config";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
+import { getOptionalRuntimeVar } from "./config/env";
 import type { AppEnv } from "./core/types";
 import { ApiResponse } from "./core/api-response";
 import { httpLogger } from "./middlewares/http-logger.middleware";
@@ -10,7 +10,7 @@ import v1 from "./routes/v1";
 
 const app = new OpenAPIHono<AppEnv>();
 app.onError((err, c) => ApiResponse.handleError(c, err));
-const publicPath = process.env.API_PUBLIC_PATH || "";
+const publicPath = getOptionalRuntimeVar("API_PUBLIC_PATH") || "";
 
 const defaultOrigins = [
   "https://anami.ikedadev.com",
@@ -23,7 +23,7 @@ app.use(
   "/*",
   cors({
     origin: (origin) => {
-      const extra = (process.env.CORS_ALLOWED_ORIGINS || "")
+      const extra = (getOptionalRuntimeVar("CORS_ALLOWED_ORIGINS") || "")
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
@@ -48,7 +48,7 @@ app.use(
   })
 );
 
-if (process.env.NODE_ENV !== "test") {
+if (getOptionalRuntimeVar("NODE_ENV") !== "test") {
   app.use(logger());
 }
 app.use("/*", httpLogger);

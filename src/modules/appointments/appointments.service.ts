@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import { HTTPException } from "hono/http-exception";
 import { getEnv } from "../../config/env";
 import type { PaginatedResult } from "../../core/pagination";
@@ -39,6 +38,47 @@ const ANAMI_TIMEZONE = "America/Santiago";
 const AVAILABILITY_START_HOUR = 8;
 const AVAILABILITY_END_HOUR = 23;
 const AVAILABILITY_STEP_MINUTES = 10;
+
+function zonedLocalDateTimeToUtcMs(
+  dateStr: string,
+  timeStr: string,
+  timeZone: string
+): number {
+  const [year, month, day] = dateStr.split("-").map(Number);
+  const [hour, minute] = timeStr.split(":").map(Number);
+  const guessUtcMs = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+
+  const parts = formatter.formatToParts(new Date(guessUtcMs));
+  const pYear = Number(parts.find((p) => p.type === "year")?.value);
+  const pMonth = Number(parts.find((p) => p.type === "month")?.value);
+  const pDay = Number(parts.find((p) => p.type === "day")?.value);
+  const rawHour = Number(parts.find((p) => p.type === "hour")?.value);
+  const pHour = rawHour === 24 ? 0 : rawHour;
+  const pMinute = Number(parts.find((p) => p.type === "minute")?.value);
+  const pSecond = Number(parts.find((p) => p.type === "second")?.value);
+
+  const representedAsUtcMs = Date.UTC(
+    pYear,
+    pMonth - 1,
+    pDay,
+    pHour,
+    pMinute,
+    pSecond
+  );
+  const offsetMs = representedAsUtcMs - guessUtcMs;
+  return guessUtcMs - offsetMs;
+}
 
 export class AppointmentsService {
   constructor(private readonly client: IkedaHttpClient = ikedaClient) {}
@@ -584,14 +624,20 @@ export class AppointmentsService {
     const availableSlots: string[] = [];
     const nowMs = Date.now();
     const allowPastSlots = Boolean(excludeId || (includePast && accessToken));
-    const limitHourMs = new Date(
-      `${dateStr}T${AVAILABILITY_END_HOUR.toString().padStart(2, "0")}:00:00`
-    ).getTime();
+    const limitHourMs = zonedLocalDateTimeToUtcMs(
+      dateStr,
+      `${AVAILABILITY_END_HOUR.toString().padStart(2, "0")}:00`,
+      ANAMI_TIMEZONE
+    );
 
     for (let h = AVAILABILITY_START_HOUR; h < AVAILABILITY_END_HOUR; h++) {
       for (let m = 0; m < 60; m += AVAILABILITY_STEP_MINUTES) {
         const timeStr = `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}`;
-        const slotStartMs = new Date(`${dateStr}T${timeStr}:00`).getTime();
+        const slotStartMs = zonedLocalDateTimeToUtcMs(
+          dateStr,
+          timeStr,
+          ANAMI_TIMEZONE
+        );
         const slotEndMs = slotStartMs + durationMinutes * 60_000;
 
         if (!allowPastSlots && slotStartMs < nowMs) {

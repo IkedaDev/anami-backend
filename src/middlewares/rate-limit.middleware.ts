@@ -1,6 +1,7 @@
 import { rateLimiter } from "hono-rate-limiter";
 
 const getClientIp = (c: { req: { header: (name: string) => string | undefined } }): string =>
+  c.req.header("cf-connecting-ip")?.trim() ||
   c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ||
   c.req.header("x-real-ip") ||
   "ip";

@@ -6,7 +6,7 @@
 
 - **Prefijo obligatorio:** `/v1`
 - **Local:** `http://localhost:3000/v1` (`PORT` default `3000`)
-- **QA:** `https://api.qa.temucomasajes.cl/v1`
+- **QA:** `https://api-qa.temucomasajes.cl/v1`
 - **Prod:** `https://api.temucomasajes.cl/v1`
 - **Healthcheck (público):** `GET /v1/health` → `{ status: "UP", uptime: number, system: string }`
 - **Docs OpenAPI / Swagger:** `GET /doc` y `GET /reference`

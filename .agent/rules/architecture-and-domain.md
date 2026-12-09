@@ -65,3 +65,5 @@
 - **Clients:** Mapea `tax_id ↔ rut`, `full_name ↔ fullName`, `created_at ↔ createdAt`.
 - **Services:** `GET /v1/services` devuelve `{ id, name, description, basePrice, durationMin, isActive }` (`base_price ↔ basePrice`, `duration_minutes ↔ durationMin`).
 - **Appointments:** `GET /v1/appointments` hidrata `client.fullName` con 1 sola llamada batch (`POST /crm/v1/clients/search` con `operator: "in"`) para evitar N+1, y expone `items: [{ serviceId, service: { name }, priceAtTime }]`.
+
+- **Sincronización obligatoria de contrato:** Cada vez que agregues, modifiques o elimines un endpoint, query param, payload, DTO de respuesta o código de error, **DEBE quedar actualizado en el mismo cambio** tanto el schema OpenAPI/Swagger (`@hono/zod-openapi`) como **`docs/anami-backend-contract.md`** (fuente de verdad para `anami-app-agenda`).

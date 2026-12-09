@@ -88,3 +88,6 @@ pnpm start          # Ejecuta tsx dist/index.js
 - [.agent/rules/security-and-ikeda-integration.md](file:///a:/IkedaDev/anami/anami-backend/.agent/rules/security-and-ikeda-integration.md) — Separación de credenciales P0, cliente HTTP, rate limiting y sanitización de logs.
 - [.agent/rules/testing-and-devops.md](file:///a:/IkedaDev/anami/anami-backend/.agent/rules/testing-and-devops.md) — Testing stateless, `pnpm`, Docker multi-stage y flujo GitOps.
 - [.agent/workflows/validate.md](file:///a:/IkedaDev/anami/anami-backend/.agent/workflows/validate.md) — Workflow `/validate` obligatorio antes de cerrar cualquier cambio.
+
+
+- **Sincronización obligatoria de contrato:** Cada vez que agregues, modifiques o elimines un endpoint, query param, payload, DTO de respuesta o código de error, **DEBE quedar actualizado en el mismo cambio** tanto el schema OpenAPI/Swagger (`@hono/zod-openapi`) como **`docs/anami-backend-contract.md`** (fuente de verdad para `anami-app-agenda`).

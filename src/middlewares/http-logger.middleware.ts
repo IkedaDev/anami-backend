@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import { createMiddleware } from "hono/factory";
 import { sendRemoteLog } from "../core/remote-logger";
 import type { AppEnv } from "../core/types";
@@ -93,7 +92,7 @@ export const httpLogger = createMiddleware<AppEnv>(async (c, next) => {
     logMessage += ` | ${failureDetails.errorMessage}`;
   }
 
-  sendRemoteLog({
+  const logPromise = sendRemoteLog({
     level,
     message: logMessage,
     ip,
@@ -108,4 +107,12 @@ export const httpLogger = createMiddleware<AppEnv>(async (c, next) => {
       errorDetails: failureDetails?.errorTrace,
     },
   });
+
+  if (logPromise) {
+    try {
+      c.executionCtx.waitUntil(logPromise);
+    } catch {
+      // Outside Cloudflare Workers (Node / Vitest), executionCtx is unavailable.
+    }
+  }
 });

@@ -45,13 +45,41 @@ const envSchema = z.object({
 export type AppConfig = z.infer<typeof envSchema>;
 
 let cachedConfig: AppConfig | null = null;
+let workerEnvRef: Record<string, unknown> | null = null;
+
+function getProcessEnv(): Record<string, unknown> {
+  if (typeof process !== "undefined" && process.env) {
+    return process.env;
+  }
+  return {};
+}
+
+export function setWorkerEnv(rawEnv: object | undefined): void {
+  if (!rawEnv) {
+    return;
+  }
+  const nextEnv = rawEnv as Record<string, unknown>;
+  if (workerEnvRef !== nextEnv) {
+    workerEnvRef = nextEnv;
+    cachedConfig = null;
+  }
+}
+
+export function getOptionalRuntimeVar(key: string): string | undefined {
+  const source = workerEnvRef ?? getProcessEnv();
+  const value = source[key];
+  return typeof value === "string" ? value : undefined;
+}
 
 export function getEnv(): AppConfig {
-  if (cachedConfig && process.env.NODE_ENV !== "test") {
+  const rawEnv = workerEnvRef ?? getProcessEnv();
+  const isTest = rawEnv["NODE_ENV"] === "test";
+
+  if (cachedConfig && !isTest) {
     return cachedConfig;
   }
 
-  const parsed = envSchema.safeParse(process.env);
+  const parsed = envSchema.safeParse(rawEnv);
   if (!parsed.success) {
     const formatted = parsed.error.issues
       .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
@@ -59,7 +87,7 @@ export function getEnv(): AppConfig {
     throw new Error(`Invalid environment configuration: ${formatted}`);
   }
 
-  if (process.env.NODE_ENV !== "test") {
+  if (!isTest) {
     cachedConfig = parsed.data;
   }
 
@@ -68,4 +96,5 @@ export function getEnv(): AppConfig {
 
 export function resetEnvCache(): void {
   cachedConfig = null;
+  workerEnvRef = null;
 }

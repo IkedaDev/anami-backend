@@ -1,4 +1,4 @@
-import "dotenv/config";
+import { getOptionalRuntimeVar } from "../config/env";
 
 interface LogPayload {
   level: "INFO" | "WARN" | "ERROR";
@@ -7,18 +7,18 @@ interface LogPayload {
   ip?: string;
 }
 
-export const sendRemoteLog = (payload: LogPayload): void => {
-  const url = process.env.LOGGER_SERVICE_URL;
-  const apiKey = process.env.LOGGER_API_KEY;
+export const sendRemoteLog = (payload: LogPayload): Promise<void> | null => {
+  const url = getOptionalRuntimeVar("LOGGER_SERVICE_URL");
+  const apiKey = getOptionalRuntimeVar("LOGGER_API_KEY");
 
   if (!url || !apiKey) {
-    return;
+    return null;
   }
 
-  const rawEnv = process.env.NODE_ENV || "development";
+  const rawEnv = getOptionalRuntimeVar("NODE_ENV") || "development";
   const environment = rawEnv.toUpperCase();
 
-  fetch(url, {
+  return fetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -33,8 +33,10 @@ export const sendRemoteLog = (payload: LogPayload): void => {
       ip: payload.ip,
     }),
     signal: AbortSignal.timeout(3000),
-  }).catch((err: unknown) => {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error("Error enviando log remoto:", msg);
-  });
+  })
+    .then(() => undefined)
+    .catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error("Error enviando log remoto:", msg);
+    });
 };
