@@ -15,7 +15,7 @@
     "test": "vitest",
     "cf-typegen": "wrangler types",
     "deploy:qa": "wrangler deploy --env qa",
-    "deploy:prod": "wrangler deploy --env production"
+    "deploy:prod": "wrangler deploy --env=\"\""
   },
   "dependencies": {
     "@hono/node-server": "^1.19.6",
