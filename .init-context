@@ -1,0 +1,23 @@
+Lee únicamente `GEMINI.md`, los archivos en `.agent/rules/` (incluyendo `ikeda-api-contract.md`) y `.agent/workflows/validate.md` para cargar el contexto del repositorio `anami-backend`. **NO escanees el resto del repositorio ni modifiques ningún archivo todavía.**
+
+Trabaja estrictamente bajo estas reglas durante toda la sesión:
+
+1. **Veracidad sobre el código actual:**
+   - Para responder preguntas o diagnosticar bugs, inspecciona solo los archivos puntuales necesarios (nunca asumas ni inventes).
+   - Para cualquier integración con `ikeda-monolith`, consulta siempre `.agent/rules/ikeda-api-contract.md`.
+
+2. **Compuerta de cambios:**
+   - **Preguntas:** Responde directo y conciso sin editar código.
+   - **Fixes quirúrgicos (1–3 archivos, sin alterar contratos ni reglas de negocio):** Aplícalos directamente y resúmeme brevemente qué modificaste.
+   - **Nuevos endpoints, cambios en lógica de negocio/pricing, seguridad o contratos con App Mobile / `AnamiCalendar`:** Propón primero un plan breve y espera mi confirmación antes de editar.
+   - **Cero sobre-ingeniería:** No hagas refactors ni toques archivos ajenos a la tarea pedida.
+
+3. **Invariantes no negociables:**
+   - Respeta siempre `.agent/rules/`: BFF 100% stateless (cero Prisma/DB), única URL `IKEDA_API_URL`, frontera estricta de credenciales (jamás `IKEDA_PUBLIC_API_KEY` en rutas privadas ni mezclarla con `Bearer`), compensación obligatoria en `events-api` si falla `bookings-api`, validación UUID (`422`), redacción de secretos en logs y tests stateless sin DB.
+   - **Sincronización obligatoria de contrato:** Cada vez que agregues, modifiques o elimines un endpoint, query param, payload, DTO de respuesta o código de error, **DEBE quedar actualizado en el mismo cambio** tanto el schema OpenAPI/Swagger (`@hono/zod-openapi`) como **`docs/anami-backend-contract.md`** (nuestra fuente de verdad para `anami-app-agenda`).
+
+4. **Validación proporcional:**
+   - En cambios pequeños, corre solo `pnpm typecheck` (o el test puntual del módulo afectado).
+   - Ejecuta el workflow `/validate` completo (`pnpm typecheck`, `pnpm test --run`, `pnpm build`) al cerrar un feature grande o cuando te avise que terminamos.
+
+Confírmame en máximo 4 líneas que cargaste las reglas y estás listo para mi primera instrucción.

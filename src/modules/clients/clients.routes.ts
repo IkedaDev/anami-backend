@@ -1,16 +1,16 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { ClientsController } from "./clients.controller";
-import { ClientsService } from "./clients.service";
 import {
-  createClientSchema,
+  clientIdParamSchema,
   clientResponseSchema,
+  clientTagResponseSchema,
+  createClientSchema,
   updateClientSchema,
 } from "./clients.schema";
+import { ClientsService } from "./clients.service";
 
 const service = new ClientsService();
 const controller = new ClientsController(service);
-
-// --- RUTAS ---
 
 const listRoute = createRoute({
   method: "get",
@@ -23,6 +23,10 @@ const listRoute = createRoute({
         .string()
         .optional()
         .openapi({ description: "Search by name, rut or email" }),
+      tag: z
+        .string()
+        .optional()
+        .openapi({ description: "Filter clients by tag name" }),
     }),
   },
   responses: {
@@ -46,7 +50,7 @@ const getOneRoute = createRoute({
   tags: ["Clients"],
   summary: "Get client details",
   request: {
-    params: z.object({ id: z.string() }),
+    params: clientIdParamSchema,
   },
   responses: {
     200: {
@@ -61,6 +65,7 @@ const getOneRoute = createRoute({
       },
     },
     404: { description: "Not found" },
+    422: { description: "Invalid UUID" },
   },
 });
 
@@ -97,9 +102,7 @@ const updateRoute = createRoute({
   tags: ["Clients"],
   summary: "Update client information",
   request: {
-    params: z.object({
-      id: z.string().openapi({ example: "0vic6sjo1lhksxadts6462" }),
-    }),
+    params: clientIdParamSchema,
     body: {
       content: {
         "application/json": { schema: updateClientSchema },
@@ -118,16 +121,37 @@ const updateRoute = createRoute({
         },
       },
     },
-    404: {
-      description: "Client not found",
-    },
+    404: { description: "Client not found" },
+    422: { description: "Invalid UUID" },
   },
 });
 
-// --- EXPORTS ---
+const listTagsRoute = createRoute({
+  method: "get",
+  path: "/clients/tags",
+  tags: ["Clients"],
+  summary: "List tenant client tags catalog",
+  description:
+    "Returns all client tags configured for the authenticated tenant from crm-api.",
+  responses: {
+    200: {
+      description: "List of client tags",
+      content: {
+        "application/json": {
+          schema: z.object({
+            success: z.boolean(),
+            data: z.array(clientTagResponseSchema),
+          }),
+        },
+      },
+    },
+    401: { description: "Unauthorized" },
+  },
+});
 
 export const clientRoutes = {
   list: listRoute,
+  listTags: listTagsRoute,
   getOne: getOneRoute,
   create: createRouteDef,
   update: updateRoute,
@@ -135,6 +159,7 @@ export const clientRoutes = {
 
 export const clientHandlers = {
   list: controller.getAll,
+  listTags: controller.listTags,
   getOne: controller.getOne,
   create: controller.create,
   update: controller.update,

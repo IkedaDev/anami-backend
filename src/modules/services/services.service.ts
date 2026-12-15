@@ -1,49 +1,39 @@
-import { prisma } from "../../core/prisma"; // Ajusta la ruta si es necesario
-import { z } from "zod";
-import { createServiceSchema, updateServiceSchema } from "./services.schema";
+import { ikedaClient, IkedaHttpClient } from "../../infrastructure/ikeda/ikeda.client";
+import type { IkedaCatalogItem } from "../../infrastructure/ikeda/ikeda.types";
+import type { ServiceResponseDTO } from "./services.schema";
 
-type CreateServiceDTO = z.infer<typeof createServiceSchema>;
-type UpdateServiceDTO = z.infer<typeof updateServiceSchema>;
+export function mapServiceFromIkeda(item: IkedaCatalogItem): ServiceResponseDTO {
+  return {
+    id: item.id,
+    name: item.name,
+    description: item.description,
+    basePrice: item.base_price,
+    durationMin: item.duration_minutes ?? 50,
+    isActive: item.is_active,
+  };
+}
 
 export class ServicesService {
-  // Listar solo los activos
-  async findAll() {
-    return await prisma.service.findMany({
-      where: { isActive: true },
-      orderBy: { name: "asc" },
-    });
-  }
+  constructor(private readonly client: IkedaHttpClient = ikedaClient) {}
 
-  // Buscar por ID
-  async findOne(id: string) {
-    return await prisma.service.findUnique({
-      where: { id, isActive: true },
-    });
-  }
-
-  // Crear
-  async create(data: CreateServiceDTO) {
-    return await prisma.service.create({
-      data: {
-        ...data,
-        isActive: true,
+  async findAll(requestId?: string): Promise<ServiceResponseDTO[]> {
+    const res = await this.client.searchCatalogItems(
+      {
+        filter: {
+          and: [
+            { field: "is_active", operator: "eq", value: true },
+            { field: "item_type", operator: "eq", value: "SERVICE" },
+          ],
+        },
+        orderBy: [{ field: "name", direction: "asc" }],
+        pagination: { page: 1, limit: 100 },
       },
-    });
-  }
+      {
+        auth: { type: "apiKey" },
+        requestId,
+      }
+    );
 
-  // Actualizar
-  async update(id: string, data: UpdateServiceDTO) {
-    return await prisma.service.update({
-      where: { id },
-      data,
-    });
-  }
-
-  // Eliminar (Soft Delete)
-  async delete(id: string) {
-    return await prisma.service.update({
-      where: { id },
-      data: { isActive: false }, // Marcamos como inactivo, no borramos
-    });
+    return res.data.map(mapServiceFromIkeda);
   }
 }

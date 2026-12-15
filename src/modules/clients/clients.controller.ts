@@ -1,31 +1,51 @@
-import { Context } from "hono";
-import { ClientsService } from "./clients.service";
+import type { Context } from "hono";
 import { ApiResponse } from "../../core/api-response";
+import { requireAccessToken, type AppEnv } from "../../core/types";
+import { assertValidUuid } from "../../core/validators";
+import type { CreateClientDTO, UpdateClientDTO } from "./clients.schema";
+import { ClientsService } from "./clients.service";
 
 export class ClientsController {
-  constructor(private service: ClientsService) {}
+  constructor(private readonly service: ClientsService) {}
 
-  getAll = async (c: Context) => {
-    // Leemos el query param ?q=...
+  getAll = async (c: Context<AppEnv>) => {
+    const accessToken = requireAccessToken(c);
     const query = c.req.query("q");
-    const clients = await this.service.findAll(query);
-    return ApiResponse.success(c, clients);
+    const tag = c.req.query("tag");
+    const clients = await this.service.findAll(
+      accessToken,
+      query,
+      tag,
+      c.get("requestId")
+    );
+    return ApiResponse.success(c, clients, "Success", 200);
   };
 
-  getOne = async (c: Context) => {
-    const id = c.req.param("id");
-    const client = await this.service.findOne(id);
-
-    if (!client) {
-      return ApiResponse.error(c, "Client not found", null, 404);
-    }
-    return ApiResponse.success(c, client);
+  listTags = async (c: Context<AppEnv>) => {
+    const accessToken = requireAccessToken(c);
+    const tags = await this.service.listTags(accessToken, c.get("requestId"));
+    return ApiResponse.success(c, tags, "Success", 200);
   };
 
-  create = async (c: Context) => {
-    // Usamos 'as never' o 'as any' para evitar el conflicto de tipos que vimos antes
-    const body = await c.req.valid("json" as never);
-    const newClient = await this.service.create(body);
+  getOne = async (c: Context<AppEnv>) => {
+    const accessToken = requireAccessToken(c);
+    const id = assertValidUuid(c.req.param("id"), "id");
+    const client = await this.service.findOne(
+      id,
+      accessToken,
+      c.get("requestId")
+    );
+    return ApiResponse.success(c, client, "Success", 200);
+  };
+
+  create = async (c: Context<AppEnv>) => {
+    const accessToken = requireAccessToken(c);
+    const body = c.req.valid("json" as never) as CreateClientDTO;
+    const newClient = await this.service.create(
+      body,
+      accessToken,
+      c.get("requestId")
+    );
     return ApiResponse.success(
       c,
       newClient,
@@ -33,20 +53,22 @@ export class ClientsController {
       201
     );
   };
-  update = async (c: Context) => {
-    const id = c.req.param("id");
-    // Usamos 'as never' como preferiste para evitar conflictos de tipo
-    const body = await c.req.valid("json" as never);
 
-    try {
-      const updatedClient = await this.service.update(id, body);
-      return ApiResponse.success(
-        c,
-        updatedClient,
-        "Client updated successfully"
-      );
-    } catch (error) {
-      return ApiResponse.error(c, "Client not found", null, 404);
-    }
+  update = async (c: Context<AppEnv>) => {
+    const accessToken = requireAccessToken(c);
+    const id = assertValidUuid(c.req.param("id"), "id");
+    const body = c.req.valid("json" as never) as UpdateClientDTO;
+    const updatedClient = await this.service.update(
+      id,
+      body,
+      accessToken,
+      c.get("requestId")
+    );
+    return ApiResponse.success(
+      c,
+      updatedClient,
+      "Client updated successfully",
+      200
+    );
   };
 }

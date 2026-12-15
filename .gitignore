@@ -1,5 +1,8 @@
 node_modules
-# Keep environment variables out of version control
+# Keep environment variables and local Worker secrets out of version control
 .env
-
-/src/generated/prisma
+.dev.vars
+.dev.vars.*
+.wrangler/
+/dist
+dist/

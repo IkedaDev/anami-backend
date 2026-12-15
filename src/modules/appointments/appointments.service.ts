@@ -1,399 +1,716 @@
 import { HTTPException } from "hono/http-exception";
-import { LocationType, AppointmentStatus } from "@prisma/client";
-import { z } from "zod";
-import { prisma } from "../../core/prisma";
+import { getEnv } from "../../config/env";
+import type { PaginatedResult } from "../../core/pagination";
 import {
-  createAppointmentSchema,
-  updateAppointmentSchema,
+  ikedaClient,
+  IkedaHttpClient,
+  type IkedaRequestContext,
+} from "../../infrastructure/ikeda/ikeda.client";
+import { IkedaApiError } from "../../infrastructure/ikeda/ikeda.errors";
+import type {
+  IkedaCatalogItem,
+  IkedaClient,
+  IkedaFilterNode,
+} from "../../infrastructure/ikeda/ikeda.types";
+import {
+  mapBookingToAppointment,
+  toPublicAppointment,
+} from "./appointments.mapper";
+import type {
+  AppointmentResponseDTO,
+  CreateAppointmentInput,
+  CreatePublicAppointmentInput,
+  PublicAppointmentResponseDTO,
+  PublicScheduleResponseDTO,
+  UpdateAppointmentInput,
 } from "./appointments.schema";
-import { paginate } from "../../core/pagination";
+import { calculateAppointmentPricing, extractAnamiMetadata } from "./pricing";
+import {
+  buildBusyBlocks,
+  DEFAULT_CALENDAR_TIMEZONE,
+  getCachedCalendar,
+  normalizeWorkingHours,
+  PUBLIC_SCHEDULE_SLOT_INTERVAL_MINUTES,
+  setCachedCalendar,
+} from "./public-schedule";
 
-type CreateAppointmentDTO = z.infer<typeof createAppointmentSchema>;
+const ANAMI_TIMEZONE = "America/Santiago";
+const AVAILABILITY_START_HOUR = 8;
+const AVAILABILITY_END_HOUR = 23;
+const AVAILABILITY_STEP_MINUTES = 10;
+
+function zonedLocalDateTimeToUtcMs(
+  dateStr: string,
+  timeStr: string,
+  timeZone: string
+): number {
+  const [year, month, day] = dateStr.split("-").map(Number);
+  const [hour, minute] = timeStr.split(":").map(Number);
+  const guessUtcMs = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+
+  const parts = formatter.formatToParts(new Date(guessUtcMs));
+  const pYear = Number(parts.find((p) => p.type === "year")?.value);
+  const pMonth = Number(parts.find((p) => p.type === "month")?.value);
+  const pDay = Number(parts.find((p) => p.type === "day")?.value);
+  const rawHour = Number(parts.find((p) => p.type === "hour")?.value);
+  const pHour = rawHour === 24 ? 0 : rawHour;
+  const pMinute = Number(parts.find((p) => p.type === "minute")?.value);
+  const pSecond = Number(parts.find((p) => p.type === "second")?.value);
+
+  const representedAsUtcMs = Date.UTC(
+    pYear,
+    pMonth - 1,
+    pDay,
+    pHour,
+    pMinute,
+    pSecond
+  );
+  const offsetMs = representedAsUtcMs - guessUtcMs;
+  return guessUtcMs - offsetMs;
+}
 
 export class AppointmentsService {
-  // --- REGLA DE NEGOCIO: Buscar Disponibilidad ---
-  private async checkAvailability(
-    start: Date,
-    end: Date,
-    excludeAppointmentId?: string,
-  ) {
-    const conflict = await prisma.appointment.findFirst({
-      where: {
-        status: { not: "CANCELLED" },
-        // Si nos pasan un ID, ignoramos esa cita en la búsqueda (porque es la que estamos editando)
-        id: excludeAppointmentId ? { not: excludeAppointmentId } : undefined,
-        OR: [
-          { startsAt: { lte: start }, endsAt: { gt: start } },
-          { startsAt: { lt: end }, endsAt: { gte: end } },
-          { startsAt: { gte: start }, endsAt: { lte: end } },
-        ],
-      },
-    });
+  constructor(private readonly client: IkedaHttpClient = ikedaClient) {}
 
-    if (conflict) {
-      throw new HTTPException(409, {
-        message: "El horario seleccionado ya está ocupado.",
-      });
-    }
-  }
-
-  async create(data: any) {
-    // 1. Validaciones previas para Particular
-    if (
-      data.locationType === "PARTICULAR" &&
-      (!data.serviceIds || data.serviceIds.length === 0)
-    ) {
-      throw new HTTPException(400, {
-        message: "Debe seleccionar servicios para citas particulares.",
-      });
-    }
-
-    let services: any[] = [];
-    let durationMinutes = 0;
-    let totalPrice = 0;
-
-    // Variables auxiliares para el cálculo del split financiero
-    let massagePrice = 0;
-    // let nailsPrice = 0; // No la necesitamos explícita para el split, pero sí para el total
-
-    // --- CÁLCULO DE PRECIOS Y DURACIÓN ---
-
-    if (data.locationType === "PARTICULAR") {
-      // A. Lógica Particular: Sumar servicios de la DB
-      services = await prisma.service.findMany({
-        where: { id: { in: data.serviceIds }, isActive: true },
-      });
-
-      if (services.length !== data.serviceIds.length) {
-        throw new HTTPException(400, { message: "Servicios inválidos" });
+  private async fetchAndValidateCatalogItems(
+    serviceIds: string[],
+    ctx: IkedaRequestContext
+  ): Promise<IkedaCatalogItem[]> {
+    const uniqueIds = Array.from(new Set(serviceIds));
+    const res = await this.client.getCatalogItemsBatch(uniqueIds, ctx);
+    const activeById = new Map<string, IkedaCatalogItem>();
+    for (const item of res.data) {
+      if (item.is_active) {
+        activeById.set(item.id, item);
       }
+    }
 
-      durationMinutes = services.reduce(
-        (acc, curr) => acc + curr.durationMin,
-        0,
+    const ordered: IkedaCatalogItem[] = [];
+    for (const id of serviceIds) {
+      const found = activeById.get(id);
+      if (!found) {
+        throw new HTTPException(400, { message: "Servicios inválidos o inactivos." });
+      }
+      ordered.push(found);
+    }
+
+    return ordered;
+  }
+
+  private async findOrCreatePublicClient(
+    input: CreatePublicAppointmentInput["client"],
+    ctx: IkedaRequestContext
+  ): Promise<IkedaClient> {
+    const orConditions: IkedaFilterNode[] = [];
+    if (input.rut) {
+      orConditions.push({ field: "tax_id", operator: "eq", value: input.rut });
+    }
+    if (input.email) {
+      orConditions.push({ field: "email", operator: "eq", value: input.email });
+    }
+
+    if (orConditions.length > 0) {
+      const searchRes = await this.client.searchClients(
+        {
+          filter: { or: orConditions },
+          pagination: { page: 1, limit: 1 },
+        },
+        ctx
       );
-      totalPrice = services.reduce((acc, curr) => acc + curr.basePrice, 0);
-    } else {
-      // B. Lógica Hotel: Cálculo manual (Sin facial)
-      const HOTEL_PRICES = {
-        massage: { 20: 10000, 40: 20000 },
-        nails: { yes: 5000, no: 0 },
-      };
 
-      const duration = data.durationMinutes ?? 20;
-
-      massagePrice = (HOTEL_PRICES.massage as any)[duration] || 0;
-      const nailsPrice = data.hasNailCut ? HOTEL_PRICES.nails.yes : 0;
-
-      totalPrice = massagePrice + nailsPrice;
-
-      // Duración: Base + 10 min si hay uñas
-      durationMinutes = duration + (data.hasNailCut ? 10 : 0);
+      if (searchRes.data.length > 0) {
+        return searchRes.data[0];
+      }
     }
 
-    // 3. Calcular Fechas
-    const startDate = new Date(data.startsAt);
-    const endDate = new Date(startDate.getTime() + durationMinutes * 60000);
+    const created = await this.client.createClient(
+      {
+        full_name: input.fullName,
+        email: input.email,
+        phone: input.phone,
+        tax_id: input.rut,
+        address: input.address,
+        notes: input.notes,
+        tags: ["web-booking"],
+      },
+      ctx
+    );
 
-    // 4. Validar Disponibilidad
-    await this.checkAvailability(startDate, endDate);
+    return created.data;
+  }
 
-    // 5. Calcular Repartición (Splits)
-    let hotelShare = 0;
-    let anamiShare = totalPrice;
+  private async orchestrateCreation(params: {
+    clientId: string;
+    clientFullName: string;
+    startsAtIso: string;
+    requestedLocationType?: CreateAppointmentInput["locationType"];
+    serviceIds: string[];
+    notes?: string;
+    ctx: IkedaRequestContext;
+    idempotencyKey?: string;
+  }): Promise<AppointmentResponseDTO> {
+    const env = getEnv();
+    const { ctx } = params;
 
-    if (data.locationType === LocationType.HOTEL) {
-      // REGLA: El hotel gana 40% SOLO del masaje. Las uñas son 100% de Anami.
-      hotelShare = Math.round(massagePrice * 0.4);
-      anamiShare = totalPrice - hotelShare;
+    if (params.serviceIds.length === 0) {
+      throw new HTTPException(400, {
+        message: "Debe seleccionar al menos un servicio.",
+      });
     }
 
-    // 6. Guardar en Base de Datos
-    return await prisma.appointment.create({
-      data: {
-        clientId: data.clientId,
-        startsAt: startDate,
-        endsAt: endDate,
-        durationMinutes,
-        locationType: data.locationType,
-        status: AppointmentStatus.SCHEDULED,
+    const catalogItems = await this.fetchAndValidateCatalogItems(
+      params.serviceIds,
+      ctx
+    );
 
-        // Financiero
-        totalPrice,
-        anamiShare,
-        hotelShare,
+    const pricing = calculateAppointmentPricing({
+      catalogItems,
+      hotelServiceIds: new Set(env.IKEDA_HOTEL_SERVICE_IDS),
+      requestedLocationType: params.requestedLocationType,
+    });
 
-        // Flags
-        hasNailCut: data.hasNailCut || false,
-        facialType: null, // Eliminado de la lógica, se guarda como null
+    const startDate = new Date(params.startsAtIso);
+    const endDate = new Date(
+      startDate.getTime() + pricing.durationMinutes * 60_000
+    );
+    const startsAt = startDate.toISOString();
+    const endsAt = endDate.toISOString();
 
-        // Relación con servicios (Solo si existen, ej: Particular)
-        items: {
-          create: services.map((s) => ({
-            serviceId: s.id,
-            priceAtTime: s.basePrice,
-          })),
+    const effectiveIdempotencyKey =
+      params.idempotencyKey ?? crypto.randomUUID();
+
+    // 1. Reserve time slot in events-api
+    let createdEventId: string;
+    try {
+      const eventRes = await this.client.createEvent(
+        {
+          calendar_id: env.IKEDA_DEFAULT_CALENDAR_ID,
+          title: `Cita - ${params.clientFullName}`,
+          description: params.notes,
+          starts_at: startsAt,
+          ends_at: endsAt,
+          timezone: ANAMI_TIMEZONE,
+          status: "CONFIRMED",
+          metadata: {
+            client_id: params.clientId,
+            location_type: pricing.locationType,
+          },
         },
-      },
-      include: {
-        client: { select: { fullName: true } },
-        items: { include: { service: true } },
-      },
+        { ...ctx, idempotencyKey: `evt-${effectiveIdempotencyKey}` }
+      );
+      createdEventId = eventRes.data.id;
+    } catch (error: unknown) {
+      if (error instanceof IkedaApiError && error.status === 409) {
+        throw new HTTPException(409, {
+          message: "El horario seleccionado ya está ocupado.",
+        });
+      }
+      throw error;
+    }
+
+    // 2. Create booking in bookings-api with mandatory compensation on failure
+    try {
+      const bookingRes = await this.client.createBooking(
+        {
+          client_id: params.clientId,
+          calendar_id: env.IKEDA_DEFAULT_CALENDAR_ID,
+          event_id: createdEventId,
+          starts_at: startsAt,
+          ends_at: endsAt,
+          timezone: ANAMI_TIMEZONE,
+          status: "SCHEDULED",
+          currency: "CLP",
+          notes: params.notes,
+          items: pricing.bookingItems,
+          metadata: pricing.metadata,
+        },
+        { ...ctx, idempotencyKey: effectiveIdempotencyKey }
+      );
+
+      return mapBookingToAppointment(bookingRes.data, params.clientFullName);
+    } catch (bookingError: unknown) {
+      // Mandatory compensation: release the event block so no ghost slots remain
+      try {
+        await this.client.deleteEvent(createdEventId, ctx);
+      } catch (compError: unknown) {
+        const compMsg =
+          compError instanceof Error ? compError.message : String(compError);
+        console.error(
+          `[Compensation Failed] Could not delete event ${createdEventId}: ${compMsg}`
+        );
+      }
+      throw bookingError;
+    }
+  }
+
+  async createPrivate(
+    data: CreateAppointmentInput,
+    accessToken: string,
+    requestId?: string,
+    idempotencyKey?: string
+  ): Promise<AppointmentResponseDTO> {
+    const ctx: IkedaRequestContext = {
+      auth: { type: "bearer", token: accessToken },
+      requestId,
+    };
+
+    const clientRes = await this.client.getClient(data.clientId, ctx);
+
+    return this.orchestrateCreation({
+      clientId: clientRes.data.id,
+      clientFullName: clientRes.data.full_name,
+      startsAtIso: data.startsAt,
+      requestedLocationType: data.locationType,
+      serviceIds: data.serviceIds,
+      notes: data.notes,
+      ctx,
+      idempotencyKey,
     });
   }
 
-  // Listar calendario (con filtro de fechas)
-  async findAll(page: number, limit: number, from?: string, to?: string) {
-    const whereClause: any = { status: { not: "CANCELLED" } };
+  async createPublic(
+    data: CreatePublicAppointmentInput,
+    requestId?: string,
+    idempotencyKey?: string
+  ): Promise<PublicAppointmentResponseDTO> {
+    const ctx: IkedaRequestContext = {
+      auth: { type: "apiKey" },
+      requestId,
+    };
 
-    if (from && to) {
-      whereClause.startsAt = {
-        gte: new Date(from),
-        lte: new Date(to),
-      };
-    }
+    const client = await this.findOrCreatePublicClient(data.client, ctx);
 
-    // Calculamos el offset (saltos)
-    const skip = (page - 1) * limit;
-
-    // Ejecutamos en paralelo: Count + Find
-    const [total, appointments] = await Promise.all([
-      prisma.appointment.count({ where: whereClause }),
-      prisma.appointment.findMany({
-        where: whereClause,
-        skip,
-        take: limit,
-        orderBy: { startsAt: "desc" },
-        include: {
-          client: { select: { fullName: true } },
-          items: { include: { service: { select: { name: true } } } },
-        },
-      }),
-    ]);
-
-    // Usamos el helper para formatear la respuesta estándar
-    return paginate(appointments, total, page, limit);
-  }
-
-  async update(id: string, data: any) {
-    const currentAppt = await prisma.appointment.findUnique({
-      where: { id },
-      include: { items: { include: { service: true } } },
+    const created = await this.orchestrateCreation({
+      clientId: client.id,
+      clientFullName: client.full_name,
+      startsAtIso: data.startsAt,
+      serviceIds: data.serviceIds,
+      notes: data.notes,
+      ctx,
+      idempotencyKey,
     });
 
-    if (!currentAppt) {
-      throw new HTTPException(404, { message: "Cita no encontrada" });
+    return toPublicAppointment(created);
+  }
+
+  async findAll(
+    accessToken: string,
+    page: number,
+    limit: number,
+    from?: string,
+    to?: string,
+    requestId?: string
+  ): Promise<PaginatedResult<AppointmentResponseDTO>> {
+    const ctx: IkedaRequestContext = {
+      auth: { type: "bearer", token: accessToken },
+      requestId,
+    };
+
+    const conditions: IkedaFilterNode[] = [
+      { field: "status", operator: "neq", value: "CANCELLED" },
+    ];
+
+    if (from) {
+      conditions.push({ field: "starts_at", operator: "gte", value: from });
+    }
+    if (to) {
+      conditions.push({ field: "starts_at", operator: "lte", value: to });
     }
 
-    // Merge de datos nuevos con existentes para no perder info
-    const locationType = data.locationType || currentAppt.locationType;
-    const startsAt = data.startsAt
-      ? new Date(data.startsAt)
-      : currentAppt.startsAt;
+    const res = await this.client.searchBookings(
+      {
+        filter: { and: conditions },
+        orderBy: [{ field: "starts_at", direction: "desc" }],
+        pagination: { page, limit },
+      },
+      ctx
+    );
 
-    // Valores específicos de Hotel
-    const duration = data.durationMinutes ?? currentAppt.durationMinutes;
-    const hasNailCut = data.hasNailCut ?? currentAppt.hasNailCut;
+    // Batch-hydrate client names without N+1 queries
+    const clientNames = await this.hydrateClientNames(
+      res.data.map((booking) => booking.client_id),
+      ctx
+    );
 
-    let durationMinutes = 0;
-    let totalPrice = 0;
-    let servicesToConnect: any[] = [];
+    const mapped = res.data.map((booking) =>
+      mapBookingToAppointment(
+        booking,
+        clientNames.get(booking.client_id) ?? "Cliente"
+      )
+    );
 
-    let massagePrice = 0;
+    return {
+      data: mapped,
+      meta: {
+        total: res.pagination.total_items,
+        page: res.pagination.page,
+        limit: res.pagination.limit,
+        totalPages: res.pagination.total_pages,
+        hasNextPage: res.pagination.has_next_page,
+        hasPreviousPage: res.pagination.has_prev_page,
+      },
+    };
+  }
 
-    // --- RE-CÁLCULO ---
+  private async hydrateClientNames(
+    clientIds: string[],
+    ctx: IkedaRequestContext
+  ): Promise<Map<string, string>> {
+    const clientNames = new Map<string, string>();
+    const uniqueClientIds = Array.from(new Set(clientIds.filter(Boolean)));
 
-    if (locationType === "PARTICULAR") {
-      // Si no enviaron serviceIds, usamos los que ya tenía
+    if (uniqueClientIds.length === 0) {
+      return clientNames;
+    }
+
+    const clientsRes = await this.client.searchClients(
+      {
+        filter: {
+          and: [{ field: "id", operator: "in", value: uniqueClientIds }],
+        },
+        pagination: { page: 1, limit: Math.min(uniqueClientIds.length, 100) },
+      },
+      ctx
+    );
+
+    for (const client of clientsRes.data) {
+      clientNames.set(client.id, client.full_name);
+    }
+
+    return clientNames;
+  }
+
+  async update(
+    id: string,
+    data: UpdateAppointmentInput,
+    accessToken: string,
+    requestId?: string
+  ): Promise<AppointmentResponseDTO> {
+    const env = getEnv();
+    const ctx: IkedaRequestContext = {
+      auth: { type: "bearer", token: accessToken },
+      requestId,
+    };
+
+    const currentRes = await this.client.getBooking(id, ctx);
+    const current = currentRes.data;
+
+    const hasDetailChanges =
+      data.startsAt !== undefined ||
+      data.serviceIds !== undefined ||
+      data.locationType !== undefined ||
+      data.notes !== undefined;
+
+    let latestBooking = current;
+
+    if (hasDetailChanges) {
+      const currentMeta = extractAnamiMetadata(
+        current.metadata,
+        current.total_price
+      );
+
+      const requestedLocationType =
+        data.locationType ?? currentMeta.location_type;
+      const startsAtDate = data.startsAt
+        ? new Date(data.startsAt)
+        : new Date(current.starts_at);
+
       const idsToUse =
-        data.serviceIds ?? currentAppt.items.map((i) => i.serviceId);
-
+        data.serviceIds ?? current.items.map((item) => item.catalog_item_id);
       if (idsToUse.length === 0) {
         throw new HTTPException(400, {
-          message: "Citas particulares requieren servicios.",
+          message: "Debe seleccionar al menos un servicio.",
         });
       }
 
-      const dbServices = await prisma.service.findMany({
-        where: { id: { in: idsToUse }, isActive: true },
+      const catalogItems = await this.fetchAndValidateCatalogItems(
+        idsToUse,
+        ctx
+      );
+
+      const pricing = calculateAppointmentPricing({
+        catalogItems,
+        hotelServiceIds: new Set(env.IKEDA_HOTEL_SERVICE_IDS),
+        requestedLocationType,
       });
 
-      durationMinutes = dbServices.reduce(
-        (acc, curr) => acc + curr.durationMin,
-        0,
+      const startsAt = startsAtDate.toISOString();
+      const endsAt = new Date(
+        startsAtDate.getTime() + pricing.durationMinutes * 60_000
+      ).toISOString();
+
+      const timeChanged =
+        startsAt !== current.starts_at || endsAt !== current.ends_at;
+
+      let eventUpdated = false;
+
+      // Update calendar event if time changed and appointment is not being cancelled
+      if (
+        timeChanged &&
+        current.event_id &&
+        data.status !== "CANCELLED" &&
+        current.status !== "CANCELLED"
+      ) {
+        try {
+          await this.client.updateEvent(
+            current.event_id,
+            { starts_at: startsAt, ends_at: endsAt },
+            ctx
+          );
+          eventUpdated = true;
+        } catch (error: unknown) {
+          if (error instanceof IkedaApiError && error.status === 409) {
+            throw new HTTPException(409, {
+              message: "El horario seleccionado ya está ocupado.",
+            });
+          }
+          throw error;
+        }
+      }
+
+      try {
+        const updatedRes = await this.client.updateBooking(
+          id,
+          {
+            starts_at: startsAt,
+            ends_at: endsAt,
+            timezone: ANAMI_TIMEZONE,
+            notes: data.notes ?? current.notes ?? undefined,
+            items: pricing.bookingItems,
+            metadata: pricing.metadata,
+          },
+          ctx
+        );
+        latestBooking = updatedRes.data;
+      } catch (bookingError: unknown) {
+        if (eventUpdated && current.event_id) {
+          try {
+            await this.client.updateEvent(
+              current.event_id,
+              { starts_at: current.starts_at, ends_at: current.ends_at },
+              ctx
+            );
+          } catch (compError: unknown) {
+            const compMsg =
+              compError instanceof Error
+                ? compError.message
+                : String(compError);
+            console.error(
+              `[Compensation Failed] Could not revert event ${current.event_id}: ${compMsg}`
+            );
+          }
+        }
+        throw bookingError;
+      }
+    }
+
+    if (data.status && data.status !== latestBooking.status) {
+      const statusRes = await this.client.updateBookingStatus(
+        id,
+        { status: data.status },
+        ctx
       );
-      totalPrice = dbServices.reduce((acc, curr) => acc + curr.basePrice, 0);
-      servicesToConnect = dbServices;
-    } else {
-      // Lógica Hotel Manual
-      const HOTEL_PRICES = {
-        massage: { 20: 10000, 40: 20000 },
-        nails: { yes: 5000, no: 0 },
-      };
+      latestBooking = statusRes.data;
 
-      // Recalcular precios con los valores mergeados
-      massagePrice = (HOTEL_PRICES.massage as any)[duration] || 0;
-      const nailsPrice = hasNailCut ? HOTEL_PRICES.nails.yes : 0;
-
-      totalPrice = massagePrice + nailsPrice;
-      durationMinutes = duration + (hasNailCut ? 10 : 0);
-
-      servicesToConnect = [];
+      if (data.status === "CANCELLED" && latestBooking.event_id) {
+        await this.safeDeleteEvent(latestBooking.event_id, ctx);
+      }
     }
 
-    const endsAt = new Date(startsAt.getTime() + durationMinutes * 60000);
-
-    // Validar Disponibilidad solo si cambiaron tiempos y no se está cancelando
-    const timeChanged =
-      startsAt.getTime() !== currentAppt.startsAt.getTime() ||
-      durationMinutes !== currentAppt.durationMinutes;
-
-    if (
-      timeChanged &&
-      data.status !== "CANCELLED" &&
-      currentAppt.status !== "CANCELLED"
-    ) {
-      // Se pasa el 'id' para excluir la propia cita del chequeo de conflicto
-      await this.checkAvailability(startsAt, endsAt, id);
-    }
-
-    // Recalcular Splits (Misma regla de uñas 100%)
-    let hotelShare = 0;
-    let anamiShare = totalPrice;
-
-    if (locationType === "HOTEL") {
-      hotelShare = Math.round(massagePrice * 0.4);
-      anamiShare = totalPrice - hotelShare;
-    }
-
-    // Preparar operación de items (limpiar y recrear si cambiaron los servicios o el modo)
-    let itemsOperation: any = undefined;
-
-    if (data.serviceIds || locationType !== currentAppt.locationType) {
-      itemsOperation = {
-        deleteMany: {},
-        create: servicesToConnect.map((s) => ({
-          serviceId: s.id,
-          priceAtTime: s.basePrice,
-        })),
-      };
-    }
-
-    return await prisma.appointment.update({
-      where: { id },
-      data: {
-        startsAt,
-        endsAt,
-        durationMinutes,
-        locationType,
-        totalPrice,
-        anamiShare,
-        hotelShare,
-        status: data.status,
-
-        hasNailCut,
-        facialType: null,
-
-        items: itemsOperation,
-      },
-      include: {
-        client: { select: { fullName: true } },
-        items: { include: { service: true } },
-      },
-    });
+    const clientRes = await this.client.getClient(latestBooking.client_id, ctx);
+    return mapBookingToAppointment(latestBooking, clientRes.data.full_name);
   }
 
-  async cancel(id: string) {
-    // 1. Verificar que exista
-    const appointment = await prisma.appointment.findUnique({
-      where: { id },
-    });
+  async cancel(
+    id: string,
+    accessToken: string,
+    requestId?: string
+  ): Promise<void> {
+    const ctx: IkedaRequestContext = {
+      auth: { type: "bearer", token: accessToken },
+      requestId,
+    };
 
-    if (!appointment) {
-      throw new HTTPException(404, { message: "Cita no encontrada" });
+    const bookingRes = await this.client.getBooking(id, ctx);
+    const booking = bookingRes.data;
+
+    await this.client.updateBookingStatus(id, { status: "CANCELLED" }, ctx);
+
+    if (booking.event_id) {
+      await this.safeDeleteEvent(booking.event_id, ctx);
     }
+  }
 
-    // 2. Cambiar estado a CANCELLED (Libera el cupo)
-    return await prisma.appointment.update({
-      where: { id },
-      data: { status: "CANCELLED" },
-      include: {
-        client: { select: { fullName: true } },
-      },
-    });
+  private async safeDeleteEvent(
+    eventId: string,
+    ctx: IkedaRequestContext
+  ): Promise<void> {
+    try {
+      await this.client.deleteEvent(eventId, ctx);
+    } catch (error: unknown) {
+      if (error instanceof IkedaApiError && error.status === 404) {
+        return;
+      }
+      throw error;
+    }
   }
 
   async getAvailability(
     dateStr: string,
     durationMinutes: number,
     excludeId?: string,
-  ) {
-    const startHour = 8;
-    const endHour = 23;
-
-    // 1. Definir el rango de búsqueda para traer las citas de la DB
-    // Buscamos desde el inicio hasta el fin del día en UTC
-    const searchDateStart = new Date(`${dateStr}T00:00:00.000Z`);
-    const searchDateEnd = new Date(`${dateStr}T23:59:59.999Z`);
-
-    const whereClause: any = {
-      status: { not: "CANCELLED" },
-      startsAt: {
-        gte: searchDateStart,
-        lte: searchDateEnd,
-      },
+    accessToken?: string,
+    requestId?: string,
+    includePast = false
+  ): Promise<{ date: string; availableSlots: string[] }> {
+    const env = getEnv();
+    const ctx: IkedaRequestContext = {
+      auth: accessToken
+        ? { type: "bearer", token: accessToken }
+        : { type: "apiKey" },
+      requestId,
     };
 
-    // Si estamos editando, excluimos la cita actual del chequeo de colisiones
+    // Resolve booking.id -> event_id when rescheduling an existing appointment
+    let excludedEventId: string | null = null;
     if (excludeId) {
-      whereClause.id = { not: excludeId };
+      if (!accessToken) {
+        throw new HTTPException(401, {
+          message: "Se requiere autenticación para usar excludeId.",
+        });
+      }
+      const bookingRes = await this.client.getBooking(excludeId, ctx);
+      excludedEventId = bookingRes.data.event_id;
     }
 
-    const dayAppointments = await prisma.appointment.findMany({
-      where: whereClause,
-      select: { startsAt: true, endsAt: true },
-    });
+    const searchStart = new Date(`${dateStr}T00:00:00.000Z`);
+    const searchEnd = new Date(`${dateStr}T23:59:59.999Z`);
+
+    // Widen query slightly (+/- 4h) to cover America/Santiago timezone offsets safely
+    const queryStart = new Date(searchStart.getTime() - 4 * 3600_000).toISOString();
+    const queryEnd = new Date(searchEnd.getTime() + 4 * 3600_000).toISOString();
+
+    const eventsRes = await this.client.listEvents(
+      {
+        calendar_id: env.IKEDA_DEFAULT_CALENDAR_ID,
+        starts_at: queryStart,
+        ends_at: queryEnd,
+      },
+      ctx
+    );
+
+    const busyRanges = eventsRes.data
+      .filter(
+        (ev) =>
+          ev.status !== "CANCELLED" &&
+          (!excludedEventId || ev.event_id !== excludedEventId)
+      )
+      .map((ev) => ({
+        startMs: new Date(ev.time_range.starts_at).getTime(),
+        endMs: new Date(ev.time_range.ends_at).getTime(),
+      }));
 
     const availableSlots: string[] = [];
-    const now = new Date();
+    const nowMs = Date.now();
+    const allowPastSlots = Boolean(excludeId || (includePast && accessToken));
+    const limitHourMs = zonedLocalDateTimeToUtcMs(
+      dateStr,
+      `${AVAILABILITY_END_HOUR.toString().padStart(2, "0")}:00`,
+      ANAMI_TIMEZONE
+    );
 
-    // 2. Generar slots cada 10 minutos
-    for (let h = startHour; h < endHour; h++) {
-      for (let m = 0; m < 60; m += 10) {
+    for (let h = AVAILABILITY_START_HOUR; h < AVAILABILITY_END_HOUR; h++) {
+      for (let m = 0; m < 60; m += AVAILABILITY_STEP_MINUTES) {
         const timeStr = `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}`;
+        const slotStartMs = zonedLocalDateTimeToUtcMs(
+          dateStr,
+          timeStr,
+          ANAMI_TIMEZONE
+        );
+        const slotEndMs = slotStartMs + durationMinutes * 60_000;
 
-        const slotStart = new Date(`${dateStr}T${timeStr}:00`);
-        const slotEnd = new Date(slotStart.getTime() + durationMinutes * 60000);
-
-        // VALIDACIÓN A: ¿El slot ya pasó?
-        // Solo bloqueamos el pasado si NO estamos editando (cuando excludeId es undefined)
-        if (!excludeId && slotStart.getTime() < now.getTime()) {
+        if (!allowPastSlots && slotStartMs < nowMs) {
           continue;
         }
 
-        // VALIDACIÓN B: ¿La cita termina después del horario de cierre (23:00)?
-        const limitHour = new Date(`${dateStr}T${endHour}:00:00`);
-        if (slotEnd.getTime() > limitHour.getTime()) {
+        if (slotEndMs > limitHourMs) {
           continue;
         }
 
-        // VALIDACIÓN C: ¿Choca con alguna cita existente?
-        const isConflict = dayAppointments.some((appt) => {
-          const apptStart = new Date(appt.startsAt).getTime();
-          const apptEnd = new Date(appt.endsAt).getTime();
-          const sStart = slotStart.getTime();
-          const sEnd = slotEnd.getTime();
+        const hasConflict = busyRanges.some(
+          (busy) => slotStartMs < busy.endMs && slotEndMs > busy.startMs
+        );
 
-          // Lógica de traslape: (Inicio1 < Fin2) Y (Fin1 > Inicio2)
-          return sStart < apptEnd && sEnd > apptStart;
-        });
-
-        if (!isConflict) {
+        if (!hasConflict) {
           availableSlots.push(timeStr);
         }
       }
     }
 
     return { date: dateStr, availableSlots };
+  }
+
+  async getPublicSchedule(
+    fromDate: string,
+    toDate: string,
+    requestId?: string
+  ): Promise<PublicScheduleResponseDTO> {
+    const env = getEnv();
+    const calendarId = env.IKEDA_DEFAULT_CALENDAR_ID;
+    const ctx: IkedaRequestContext = {
+      auth: { type: "apiKey" },
+      requestId,
+    };
+
+    // Fetch calendar with 5-minute in-memory TTL cache
+    let calendar = getCachedCalendar(calendarId);
+    if (!calendar) {
+      const calendarRes = await this.client.getCalendar(calendarId, ctx);
+      calendar = calendarRes.data;
+      setCachedCalendar(calendarId, calendar);
+    }
+
+    const timezone = calendar.timezone?.trim() || DEFAULT_CALENDAR_TIMEZONE;
+    const workingHours = normalizeWorkingHours(calendar.working_hours);
+
+    // Widen UTC query window by +/-14h to cover any calendar timezone safely
+    const rangeStartMs = Date.parse(`${fromDate}T00:00:00.000Z`);
+    const rangeEndMs = Date.parse(`${toDate}T23:59:59.999Z`);
+    const queryStart = new Date(rangeStartMs - 14 * 3600_000).toISOString();
+    const queryEnd = new Date(rangeEndMs + 14 * 3600_000).toISOString();
+
+    const eventsRes = await this.client.listEvents(
+      {
+        calendar_id: calendarId,
+        starts_at: queryStart,
+        ends_at: queryEnd,
+      },
+      ctx
+    );
+
+    const busyBlocks = buildBusyBlocks(
+      eventsRes.data,
+      timezone,
+      fromDate,
+      toDate
+    );
+
+    return {
+      timezone,
+      slotIntervalMinutes: PUBLIC_SCHEDULE_SLOT_INTERVAL_MINUTES,
+      workingHours,
+      busyBlocks,
+    };
   }
 }

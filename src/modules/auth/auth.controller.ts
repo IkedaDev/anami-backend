@@ -1,21 +1,27 @@
-import { Context } from "hono";
-import { AuthService } from "./auth.service";
+import type { Context } from "hono";
 import { ApiResponse } from "../../core/api-response";
-import { HTTPException } from "hono/http-exception";
+import type { AppEnv } from "../../core/types";
+import type { LoginInput, RefreshTokenInput } from "./auth.schema";
+import { AuthService } from "./auth.service";
 
 export class AuthController {
-  constructor(private service: AuthService) {}
+  constructor(private readonly service: AuthService) { }
 
-  login = async (c: Context) => {
-    try {
-      const body = await c.req.valid("json" as never);
-      const result = await this.service.login(body);
-      return ApiResponse.success(c, result, "Login exitoso");
-    } catch (error) {
-      if (error instanceof HTTPException) {
-        return ApiResponse.error(c, error.message, null, error.status as any);
-      }
-      return ApiResponse.error(c, "Error de autenticación", error, 500);
-    }
+  login = async (c: Context<AppEnv>) => {
+    const body = c.req.valid("json" as never) as LoginInput;
+    const result = await this.service.login(body, c.get("requestId"));
+    return ApiResponse.success(c, result, "Login exitoso", 200);
+  };
+
+  refresh = async (c: Context<AppEnv>) => {
+    const body = c.req.valid("json" as never) as RefreshTokenInput;
+    const result = await this.service.refresh(body, c.get("requestId"));
+    return ApiResponse.success(c, result, "Token renovado exitosamente", 200);
+  };
+
+  logout = async (c: Context<AppEnv>) => {
+    const body = c.req.valid("json" as never) as RefreshTokenInput;
+    await this.service.logout(body, c.get("requestId"));
+    return ApiResponse.success(c, null, "Sesión cerrada exitosamente", 200);
   };
 }

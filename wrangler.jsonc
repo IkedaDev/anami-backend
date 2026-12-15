@@ -1,0 +1,51 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "anami-backend",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-09",
+  "workers_dev": false,
+  // Preserva variables y secrets configurados en el Dashboard de Cloudflare
+  "keep_vars": true,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    }
+  },
+  // Entorno por defecto = Producción (usado por Cloudflare Workers Builds y `pnpm deploy:prod`)
+  "routes": [
+    {
+      "pattern": "api.temucomasajes.cl",
+      "custom_domain": true
+    }
+  ],
+  "vars": {
+    "NODE_ENV": "production",
+    "API_PUBLIC_PATH": "",
+    "IKEDA_TENANT_SLUG": "anami",
+    "IKEDA_TIMEOUT_MS": "10000"
+  },
+  // Variables a configurar en Cloudflare Dashboard (Settings -> Variables and Secrets):
+  // - Variables (Plaintext): IKEDA_API_URL, IKEDA_DEFAULT_CALENDAR_ID, IKEDA_HOTEL_SERVICE_IDS
+  // - Opcionales (Plaintext): CORS_ALLOWED_ORIGINS, LOGGER_SERVICE_URL
+  // - Secrets (Encrypted): IKEDA_PUBLIC_API_KEY, LOGGER_API_KEY (opcional)
+  "env": {
+    "qa": {
+      "name": "anami-backend-qa",
+      "routes": [
+        {
+          "pattern": "api-qa.temucomasajes.cl",
+          "custom_domain": true
+        }
+      ],
+      "vars": {
+        "NODE_ENV": "staging",
+        "API_PUBLIC_PATH": "",
+        "IKEDA_TENANT_SLUG": "anami",
+        "IKEDA_TIMEOUT_MS": "10000"
+      }
+    }
+  }
+}

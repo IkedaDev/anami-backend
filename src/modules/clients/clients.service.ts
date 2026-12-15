@@ -1,51 +1,159 @@
-import { prisma } from "../../core/prisma";
-import { z } from "zod";
-import { createClientSchema, updateClientSchema } from "./clients.schema";
+import { ikedaClient, IkedaHttpClient } from "../../infrastructure/ikeda/ikeda.client";
+import type {
+  IkedaClient,
+  IkedaClientTag,
+  IkedaCriteria,
+  IkedaFilterNode,
+} from "../../infrastructure/ikeda/ikeda.types";
+import type {
+  ClientResponseDTO,
+  ClientTagDTO,
+  CreateClientDTO,
+  UpdateClientDTO,
+} from "./clients.schema";
 
-type CreateClientDTO = z.infer<typeof createClientSchema>;
-type UpdateClientDTO = z.infer<typeof updateClientSchema>;
+export function mapClientFromIkeda(client: IkedaClient): ClientResponseDTO {
+  return {
+    id: client.id,
+    fullName: client.full_name,
+    email: client.email,
+    phone: client.phone,
+    address: client.address,
+    rut: client.tax_id,
+    notes: client.notes,
+    tags: Array.isArray(client.tags) ? client.tags : [],
+    createdAt: client.created_at,
+  };
+}
+
+export function mapClientTagFromIkeda(tag: IkedaClientTag): ClientTagDTO {
+  return {
+    id: tag.id,
+    name: tag.name,
+    tone: tag.tone,
+    createdAt: tag.created_at,
+    updatedAt: tag.updated_at,
+  };
+}
 
 export class ClientsService {
-  // Buscar todos (con filtro opcional por nombre)
-  async findAll(query?: string) {
-    if (!query) {
-      // Si no hay búsqueda, devolvemos los últimos 100 para no saturar
-      return await prisma.client.findMany({
-        take: 100,
-        orderBy: { fullName: "asc" },
+  constructor(private readonly client: IkedaHttpClient = ikedaClient) {}
+
+  async findAll(
+    accessToken: string,
+    query?: string,
+    tag?: string,
+    requestId?: string
+  ): Promise<ClientResponseDTO[]> {
+    const trimmed = query?.trim();
+    const trimmedTag = tag?.trim();
+    const criteria: IkedaCriteria = {
+      orderBy: [{ field: "full_name", direction: "asc" }],
+      pagination: { page: 1, limit: 100 },
+    };
+
+    const andConditions: IkedaFilterNode[] = [];
+
+    if (trimmed) {
+      andConditions.push({
+        or: [
+          { field: "full_name", operator: "contains", value: trimmed },
+          { field: "tax_id", operator: "contains", value: trimmed },
+          { field: "email", operator: "contains", value: trimmed },
+        ],
       });
     }
 
-    // Búsqueda insensible a mayúsculas (Case Insensitive)
-    return await prisma.client.findMany({
-      where: {
-        OR: [
-          { fullName: { contains: query, mode: "insensitive" } },
-          { rut: { contains: query, mode: "insensitive" } },
-          { email: { contains: query, mode: "insensitive" } },
-        ],
+    if (trimmedTag) {
+      andConditions.push({
+        field: "tags",
+        operator: "contains",
+        value: trimmedTag,
+      });
+    }
+
+    if (andConditions.length === 1 && "or" in andConditions[0]) {
+      criteria.filter = andConditions[0];
+    } else if (andConditions.length > 0) {
+      criteria.filter = { and: andConditions };
+    }
+
+    const res = await this.client.searchClients(criteria, {
+      auth: { type: "bearer", token: accessToken },
+      requestId,
+    });
+
+    return res.data.map(mapClientFromIkeda);
+  }
+
+  async listTags(
+    accessToken: string,
+    requestId?: string
+  ): Promise<ClientTagDTO[]> {
+    const res = await this.client.listClientTags({
+      auth: { type: "bearer", token: accessToken },
+      requestId,
+    });
+    return res.data.map(mapClientTagFromIkeda);
+  }
+
+  async findOne(
+    id: string,
+    accessToken: string,
+    requestId?: string
+  ): Promise<ClientResponseDTO> {
+    const res = await this.client.getClient(id, {
+      auth: { type: "bearer", token: accessToken },
+      requestId,
+    });
+    return mapClientFromIkeda(res.data);
+  }
+
+  async create(
+    data: CreateClientDTO,
+    accessToken: string,
+    requestId?: string
+  ): Promise<ClientResponseDTO> {
+    const res = await this.client.createClient(
+      {
+        full_name: data.fullName,
+        email: data.email,
+        phone: data.phone,
+        address: data.address,
+        tax_id: data.rut,
+        notes: data.notes,
+        tags: data.tags,
       },
-      orderBy: { fullName: "asc" },
-    });
+      {
+        auth: { type: "bearer", token: accessToken },
+        requestId,
+      }
+    );
+    return mapClientFromIkeda(res.data);
   }
 
-  async findOne(id: string) {
-    return await prisma.client.findUnique({
-      where: { id },
-    });
-  }
-
-  async create(data: CreateClientDTO) {
-    return await prisma.client.create({
-      data,
-    });
-  }
-
-  // Nota: Dejamos el método listo aunque no expongas la ruta aún
-  async update(id: string, data: UpdateClientDTO) {
-    return await prisma.client.update({
-      where: { id },
-      data,
-    });
+  async update(
+    id: string,
+    data: UpdateClientDTO,
+    accessToken: string,
+    requestId?: string
+  ): Promise<ClientResponseDTO> {
+    const res = await this.client.updateClient(
+      id,
+      {
+        full_name: data.fullName,
+        email: data.email,
+        phone: data.phone,
+        address: data.address,
+        tax_id: data.rut,
+        notes: data.notes,
+        tags: data.tags,
+      },
+      {
+        auth: { type: "bearer", token: accessToken },
+        requestId,
+      }
+    );
+    return mapClientFromIkeda(res.data);
   }
 }

@@ -1,43 +1,42 @@
-import "dotenv/config";
+import { getOptionalRuntimeVar } from "../config/env";
 
 interface LogPayload {
   level: "INFO" | "WARN" | "ERROR";
   message: string;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
   ip?: string;
 }
 
-export const sendRemoteLog = (payload: LogPayload) => {
-  const url = process.env.LOGGER_SERVICE_URL;
-  const apiKey = process.env.LOGGER_API_KEY;
-
-  // Mapeamos NODE_ENV a los valores que espera tu ilogger
-  // (DEVELOPMENT, STAGING, PRODUCTION)
-  const rawEnv = process.env.NODE_ENV || "development";
-  const environment = rawEnv.toUpperCase();
+export const sendRemoteLog = (payload: LogPayload): Promise<void> | null => {
+  const url = getOptionalRuntimeVar("LOGGER_SERVICE_URL");
+  const apiKey = getOptionalRuntimeVar("LOGGER_API_KEY");
 
   if (!url || !apiKey) {
-    console.warn("⚠️ Logger no configurado (Falta URL o API KEY)");
-    return;
+    return null;
   }
 
-  // No usamos 'await' para no bloquear la respuesta al usuario (Non-blocking)
-  fetch(url, {
+  const rawEnv = getOptionalRuntimeVar("NODE_ENV") || "development";
+  const environment = rawEnv.toUpperCase();
+
+  return fetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       "x-api-key": apiKey,
     },
     body: JSON.stringify({
-      projectId: "anami-backend", // Identificador fijo de este proyecto
-      environment: environment, // "PRODUCTION", etc.
+      projectId: "anami-backend",
+      environment,
       level: payload.level,
       message: payload.message,
       metadata: payload.metadata,
       ip: payload.ip,
     }),
-  }).catch((err) => {
-    // Si el logger falla, no queremos romper nuestra app, solo lo mostramos en consola
-    console.error("❌ Error enviando log remoto:", err.message);
-  });
+    signal: AbortSignal.timeout(3000),
+  })
+    .then(() => undefined)
+    .catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error("Error enviando log remoto:", msg);
+    });
 };

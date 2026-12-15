@@ -1,6 +1,6 @@
 import { z } from "@hono/zod-openapi";
+import { uuidSchema } from "../../core/validators";
 
-// Schema para CREAR cliente
 export const createClientSchema = z.object({
   fullName: z.string().min(2).openapi({ example: "Juan Alfaro" }),
   email: z
@@ -18,19 +18,48 @@ export const createClientSchema = z.object({
     .string()
     .optional()
     .openapi({ example: "Cliente prefiere masajes suaves" }),
+  tags: z
+    .array(z.string().trim().min(1).max(40))
+    .max(30)
+    .optional()
+    .openapi({ example: ["VIP", "Frecuente"] }),
 });
 
-// Schema para ACTUALIZAR (Partial)
 export const updateClientSchema = createClientSchema.partial();
 
-// Schema de RESPUESTA (Output)
+export const clientIdParamSchema = z.object({
+  id: uuidSchema,
+});
+
+export const clientTagToneSchema = z.enum([
+  "blue",
+  "green",
+  "amber",
+  "red",
+  "gray",
+]);
+
+export const clientTagResponseSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  tone: clientTagToneSchema,
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
 export const clientResponseSchema = z.object({
-  id: z.string(),
+  id: z.string().uuid(),
   fullName: z.string(),
   email: z.string().nullable(),
   phone: z.string().nullable(),
   address: z.string().nullable(),
   rut: z.string().nullable(),
   notes: z.string().nullable(),
-  createdAt: z.string(), // Las fechas en JSON viajan como string ISO
+  tags: z.array(z.string()).default([]),
+  createdAt: z.string(),
 });
+
+export type CreateClientDTO = z.infer<typeof createClientSchema>;
+export type UpdateClientDTO = z.infer<typeof updateClientSchema>;
+export type ClientResponseDTO = z.infer<typeof clientResponseSchema>;
+export type ClientTagDTO = z.infer<typeof clientTagResponseSchema>;
