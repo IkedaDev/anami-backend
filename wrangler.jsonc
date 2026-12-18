@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "anami-backend-prod",
+  "account_id": "42ff7f78ac6bf90d38383255c500ae69",
+  "name": "anami-backend",
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-09",
   "workers_dev": false,
