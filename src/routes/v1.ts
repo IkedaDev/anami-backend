@@ -5,7 +5,6 @@ import { optionalAuth, protect } from "../middlewares/auth.middleware";
 import {
   authLimiter,
   generalLimiter,
-  publicBookingLimiter,
 } from "../middlewares/rate-limit.middleware";
 import {
   appointmentHandlers,
@@ -28,10 +27,7 @@ const v1 = new OpenAPIHono<AppEnv>({
         return msg.includes("uuid");
       });
 
-      const isPublicScheduleRoute = c.req.path.endsWith(
-        "/appointments/public-schedule"
-      );
-      const status = hasUuidIssue || isPublicScheduleRoute ? 422 : 400;
+      const status = hasUuidIssue ? 422 : 400;
       const issues = result.error.issues.map((issue) => ({
         field: issue.path.join("."),
         message: issue.message,
@@ -54,7 +50,7 @@ const v1 = new OpenAPIHono<AppEnv>({
 v1.onError((err, c) => ApiResponse.handleError(c, err));
 v1.use("/*", generalLimiter);
 
-// --- RUTAS PÚBLICAS (Web / AnamiCalendar / Auth) ---
+// --- RUTAS PÚBLICAS (Auth / Catálogo Mobile / Disponibilidad) ---
 
 v1.openapi(healthCheckRoute, healthHandler);
 
@@ -70,10 +66,6 @@ v1.openapi(serviceRoutes.list, serviceHandlers.list);
 
 v1.use("/appointments/availability", optionalAuth);
 v1.openapi(appointmentRoutes.availability, appointmentHandlers.availability);
-v1.openapi(appointmentRoutes.publicSchedule, appointmentHandlers.publicSchedule);
-
-v1.use("/public/appointments", publicBookingLimiter);
-v1.openapi(appointmentRoutes.createPublic, appointmentHandlers.createPublic);
 
 // --- BARRERA PRIVADA (App Mobile: exclusivamente Bearer JWT) ---
 v1.use("/*", protect);

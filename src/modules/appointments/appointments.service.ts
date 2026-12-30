@@ -9,30 +9,15 @@ import {
 import { IkedaApiError } from "../../infrastructure/ikeda/ikeda.errors";
 import type {
   IkedaCatalogItem,
-  IkedaClient,
   IkedaFilterNode,
 } from "../../infrastructure/ikeda/ikeda.types";
-import {
-  mapBookingToAppointment,
-  toPublicAppointment,
-} from "./appointments.mapper";
+import { mapBookingToAppointment } from "./appointments.mapper";
 import type {
   AppointmentResponseDTO,
   CreateAppointmentInput,
-  CreatePublicAppointmentInput,
-  PublicAppointmentResponseDTO,
-  PublicScheduleResponseDTO,
   UpdateAppointmentInput,
 } from "./appointments.schema";
 import { calculateAppointmentPricing, extractAnamiMetadata } from "./pricing";
-import {
-  buildBusyBlocks,
-  DEFAULT_CALENDAR_TIMEZONE,
-  getCachedCalendar,
-  normalizeWorkingHours,
-  PUBLIC_SCHEDULE_SLOT_INTERVAL_MINUTES,
-  setCachedCalendar,
-} from "./public-schedule";
 
 const ANAMI_TIMEZONE = "America/Santiago";
 const AVAILABILITY_START_HOUR = 8;
@@ -106,48 +91,6 @@ export class AppointmentsService {
     }
 
     return ordered;
-  }
-
-  private async findOrCreatePublicClient(
-    input: CreatePublicAppointmentInput["client"],
-    ctx: IkedaRequestContext
-  ): Promise<IkedaClient> {
-    const orConditions: IkedaFilterNode[] = [];
-    if (input.rut) {
-      orConditions.push({ field: "tax_id", operator: "eq", value: input.rut });
-    }
-    if (input.email) {
-      orConditions.push({ field: "email", operator: "eq", value: input.email });
-    }
-
-    if (orConditions.length > 0) {
-      const searchRes = await this.client.searchClients(
-        {
-          filter: { or: orConditions },
-          pagination: { page: 1, limit: 1 },
-        },
-        ctx
-      );
-
-      if (searchRes.data.length > 0) {
-        return searchRes.data[0];
-      }
-    }
-
-    const created = await this.client.createClient(
-      {
-        full_name: input.fullName,
-        email: input.email,
-        phone: input.phone,
-        tax_id: input.rut,
-        address: input.address,
-        notes: input.notes,
-        tags: ["web-booking"],
-      },
-      ctx
-    );
-
-    return created.data;
   }
 
   private async orchestrateCreation(params: {
@@ -277,31 +220,6 @@ export class AppointmentsService {
       ctx,
       idempotencyKey,
     });
-  }
-
-  async createPublic(
-    data: CreatePublicAppointmentInput,
-    requestId?: string,
-    idempotencyKey?: string
-  ): Promise<PublicAppointmentResponseDTO> {
-    const ctx: IkedaRequestContext = {
-      auth: { type: "apiKey" },
-      requestId,
-    };
-
-    const client = await this.findOrCreatePublicClient(data.client, ctx);
-
-    const created = await this.orchestrateCreation({
-      clientId: client.id,
-      clientFullName: client.full_name,
-      startsAtIso: data.startsAt,
-      serviceIds: data.serviceIds,
-      notes: data.notes,
-      ctx,
-      idempotencyKey,
-    });
-
-    return toPublicAppointment(created);
   }
 
   async findAll(
@@ -659,58 +577,5 @@ export class AppointmentsService {
     }
 
     return { date: dateStr, availableSlots };
-  }
-
-  async getPublicSchedule(
-    fromDate: string,
-    toDate: string,
-    requestId?: string
-  ): Promise<PublicScheduleResponseDTO> {
-    const env = getEnv();
-    const calendarId = env.IKEDA_DEFAULT_CALENDAR_ID;
-    const ctx: IkedaRequestContext = {
-      auth: { type: "apiKey" },
-      requestId,
-    };
-
-    // Fetch calendar with 5-minute in-memory TTL cache
-    let calendar = getCachedCalendar(calendarId);
-    if (!calendar) {
-      const calendarRes = await this.client.getCalendar(calendarId, ctx);
-      calendar = calendarRes.data;
-      setCachedCalendar(calendarId, calendar);
-    }
-
-    const timezone = calendar.timezone?.trim() || DEFAULT_CALENDAR_TIMEZONE;
-    const workingHours = normalizeWorkingHours(calendar.working_hours);
-
-    // Widen UTC query window by +/-14h to cover any calendar timezone safely
-    const rangeStartMs = Date.parse(`${fromDate}T00:00:00.000Z`);
-    const rangeEndMs = Date.parse(`${toDate}T23:59:59.999Z`);
-    const queryStart = new Date(rangeStartMs - 14 * 3600_000).toISOString();
-    const queryEnd = new Date(rangeEndMs + 14 * 3600_000).toISOString();
-
-    const eventsRes = await this.client.listEvents(
-      {
-        calendar_id: calendarId,
-        starts_at: queryStart,
-        ends_at: queryEnd,
-      },
-      ctx
-    );
-
-    const busyBlocks = buildBusyBlocks(
-      eventsRes.data,
-      timezone,
-      fromDate,
-      toDate
-    );
-
-    return {
-      timezone,
-      slotIntervalMinutes: PUBLIC_SCHEDULE_SLOT_INTERVAL_MINUTES,
-      workingHours,
-      busyBlocks,
-    };
   }
 }

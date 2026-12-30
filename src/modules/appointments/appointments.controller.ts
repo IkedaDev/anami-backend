@@ -5,8 +5,6 @@ import { assertValidUuid } from "../../core/validators";
 import type {
   AvailabilityQueryInput,
   CreateAppointmentInput,
-  CreatePublicAppointmentInput,
-  PublicScheduleQueryInput,
   UpdateAppointmentInput,
 } from "./appointments.schema";
 import { AppointmentsService } from "./appointments.service";
@@ -29,18 +27,6 @@ export class AppointmentsController {
     const created = await this.service.createPrivate(
       body,
       accessToken,
-      c.get("requestId"),
-      idempotencyKey
-    );
-    return ApiResponse.success(c, created, "Cita agendada exitosamente", 201);
-  };
-
-  createPublic = async (c: Context<AppEnv>) => {
-    const body = c.req.valid("json" as never) as CreatePublicAppointmentInput;
-    const idempotencyKey = c.req.header("idempotency-key")?.trim();
-
-    const created = await this.service.createPublic(
-      body,
       c.get("requestId"),
       idempotencyKey
     );
@@ -90,16 +76,6 @@ export class AppointmentsController {
       c.get("accessToken"),
       c.get("requestId"),
       query.includePast === "true"
-    );
-    return ApiResponse.success(c, result, "Success", 200);
-  };
-
-  getPublicSchedule = async (c: Context<AppEnv>) => {
-    const query = c.req.valid("query" as never) as PublicScheduleQueryInput;
-    const result = await this.service.getPublicSchedule(
-      query.from,
-      query.to,
-      c.get("requestId")
     );
     return ApiResponse.success(c, result, "Success", 200);
   };

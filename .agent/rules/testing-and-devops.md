@@ -11,7 +11,7 @@ Los tests corren con **Vitest** (`vitest.config.ts`) sin base de datos ni servic
 - **Suites actuales:**
   - `tests/pricing.test.ts` — Reglas puras de `PARTICULAR`, `STUDIO`, detección automática `HOTEL` (`IKEDA_HOTEL_SERVICE_IDS`) y reparto 40%/60%.
   - `tests/auth.test.ts` — Login con inyección de `IKEDA_TENANT_SLUG`, `/auth/renew`, `/auth/logout` y propagación de `401`.
-  - `tests/appointments.test.ts` — Orquestación privada y pública (reutilización/creación en CRM), detección automática de `HOTEL`, `409 Conflict`, **compensación `DELETE /events/v1/events/{id}`**, cancelación y resolución de `excludeId` en disponibilidad.
+  - `tests/appointments.test.ts` — Orquestación privada, detección automática de `HOTEL`, `409 Conflict`, **compensación `DELETE /events/v1/events/{id}`**, cancelación y resolución de `excludeId` / `includePast` en disponibilidad.
   - `tests/reports.test.ts` — Paginación completa (`has_next_page`) y agregación por `locationType`.
   - `tests/security.test.ts` — Rechazo `401` sin JWT, cero `X-Api-Key` en rutas privadas, `X-Api-Key` exclusivo en rutas públicas, validación UUID `422` y propagación de `X-Request-Id`.
 - **Cobertura obligatoria en cada cambio:** Todo nuevo endpoint o cambio de regla debe incluir tests para: caso feliz, lógica de pricing/negocio afectada, validación UUID (`422`), errores de `ikeda-monolith` (`401`/`409`), aislamiento de credenciales y compensación si orquesta múltiples servicios.

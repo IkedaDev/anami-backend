@@ -68,7 +68,7 @@ app.doc("/doc", {
     version: "2.0.0",
     title: "Anami Masoterapia BFF API",
     description:
-      "BFF stateless para App Mobile y AnamiCalendar sobre ikedadev-platform",
+      "BFF stateless para la App Mobile de Anami Masoterapia sobre ikedadev-platform",
   },
   servers: [
     {

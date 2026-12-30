@@ -7,10 +7,6 @@ import {
   availabilityQuerySchema,
   availabilityResponseSchema,
   createAppointmentSchema,
-  createPublicAppointmentSchema,
-  publicAppointmentResponseSchema,
-  publicScheduleQuerySchema,
-  publicScheduleResponseSchema,
   updateAppointmentSchema,
 } from "./appointments.schema";
 import { AppointmentsService } from "./appointments.service";
@@ -40,38 +36,6 @@ const createRouteDef = createRoute({
           schema: z.object({
             success: z.boolean(),
             data: appointmentResponseSchema,
-          }),
-        },
-      },
-    },
-    409: { description: "Time slot conflict (Horario ocupado)" },
-    400: { description: "Invalid services or bad request" },
-    422: { description: "Validation error / Invalid UUID" },
-  },
-});
-
-const createPublicRouteDef = createRoute({
-  method: "post",
-  path: "/public/appointments",
-  tags: ["Public"],
-  summary: "Schedule a public appointment (Web / AnamiCalendar)",
-  description:
-    "Reuses or creates client in CRM, reserves slot in Events and creates Booking with compensation.",
-  request: {
-    body: {
-      content: {
-        "application/json": { schema: createPublicAppointmentSchema },
-      },
-    },
-  },
-  responses: {
-    201: {
-      description: "Public appointment scheduled successfully",
-      content: {
-        "application/json": {
-          schema: z.object({
-            success: z.boolean(),
-            data: publicAppointmentResponseSchema,
           }),
         },
       },
@@ -208,49 +172,18 @@ const availabilityRoute = createRoute({
   },
 });
 
-const publicScheduleRoute = createRoute({
-  method: "get",
-  path: "/appointments/public-schedule",
-  tags: ["Public"],
-  security: [],
-  summary: "Get public weekly schedule (working hours + PII-free busy blocks)",
-  description:
-    "Returns calendar timezone, normalized working hours (0=Sunday..6=Saturday) and PII-free busy blocks for a date range up to 14 days.",
-  request: {
-    query: publicScheduleQuerySchema,
-  },
-  responses: {
-    200: {
-      description: "Public weekly schedule",
-      content: {
-        "application/json": {
-          schema: z.object({
-            success: z.boolean(),
-            data: publicScheduleResponseSchema,
-          }),
-        },
-      },
-    },
-    422: { description: "Invalid date format or range exceeds 14 days" },
-  },
-});
-
 export const appointmentRoutes = {
   create: createRouteDef,
-  createPublic: createPublicRouteDef,
   list: listRoute,
   update: updateRoute,
   delete: deleteRoute,
   availability: availabilityRoute,
-  publicSchedule: publicScheduleRoute,
 };
 
 export const appointmentHandlers = {
   create: controller.create,
-  createPublic: controller.createPublic,
   list: controller.getAll,
   update: controller.update,
   delete: controller.delete,
   availability: controller.getAvailability,
-  publicSchedule: controller.getPublicSchedule,
 };

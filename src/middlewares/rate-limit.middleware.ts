@@ -78,13 +78,3 @@ export const authLimiter = createRateLimiter({
     message: "Demasiados intentos de login. Bloqueado por 15 min.",
   },
 });
-
-// Limite Estricto (Reservas Públicas Web): 10 intentos cada 15 minutos por IP
-export const publicBookingLimiter = createRateLimiter({
-  windowMs: 15 * 60 * 1000,
-  limit: 10,
-  message: {
-    success: false,
-    message: "Demasiados intentos de reserva. Intenta nuevamente en unos minutos.",
-  },
-});
