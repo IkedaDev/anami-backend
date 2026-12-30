@@ -235,7 +235,7 @@
   }
   ```
 
-> **Nota (Web pública):** `GET /v1/appointments/public-schedule` y `POST /v1/public/appointments` son exclusivas de `AnamiCalendar` (sin `Bearer`, sin `anamiShare`/`hotelShare`); la App Mobile no debe consumirlas.
+> **Nota (Web pública):** `apps/anami-masoterapia` consume `ikeda-monolith` directamente vía `@ikedadev/sdk` (incluyendo `/api/booking/availability` en su propio Worker SSR). Las rutas legadas `GET /v1/appointments/public-schedule` y `POST /v1/public/appointments` fueron retiradas de `anami-backend`.
 
 ## 5. Breaking Changes / Notas de Migración para App Mobile
 

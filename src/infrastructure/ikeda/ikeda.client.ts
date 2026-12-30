@@ -5,7 +5,6 @@ import type {
   IkedaApiResponse,
   IkedaAuthTokenResponse,
   IkedaBooking,
-  IkedaCalendar,
   IkedaCatalogItem,
   IkedaClient,
   IkedaClientTag,
@@ -293,18 +292,6 @@ export class IkedaHttpClient {
   }
 
   // --- Events API (/events) ---
-
-  async getCalendar(
-    id: string,
-    ctx: IkedaRequestContext
-  ): Promise<IkedaApiResponse<IkedaCalendar>> {
-    assertValidUuid(id, "calendar_id");
-    return this.request<IkedaApiResponse<IkedaCalendar>>(
-      "GET",
-      `/events/v1/calendars/${encodePathParam(id)}`,
-      ctx
-    );
-  }
 
   async listEvents(
     params: { calendar_id: string; starts_at: string; ends_at: string },

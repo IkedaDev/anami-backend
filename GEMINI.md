@@ -7,11 +7,11 @@ BFF **100% stateless** (sin Prisma ni base de datos propia) en **TypeScript + Ho
 - **SÍ vive aquí:**
   - Lógica exclusiva de Anami: detección automática de `HOTEL` según `IKEDA_HOTEL_SERVICE_IDS`, cálculo de reparto (`anamiShare` / `hotelShare`), disponibilidad (`08:00`–`23:00`, cada 10 min), orquestación atómica con compensación y reportes financieros.
   - Rutas privadas para la **App Mobile de la masoterapeuta** (`Authorization: Bearer <jwt>`).
-  - Rutas públicas para **`anami-masoterapia` / `AnamiCalendar`** (`IKEDA_PUBLIC_API_KEY` solo en servidor).
+  - Lectura pública de catálogo (`GET /v1/services`) y disponibilidad híbrida (`GET /v1/appointments/availability`) para compatibilidad con la App Mobile (`IKEDA_PUBLIC_API_KEY` solo en servidor cuando no llega `Bearer`).
 - **NO vive aquí:**
   - Base de datos propia, Prisma o credenciales SQL.
   - CRUDs administrativos de catálogo o usuarios (viven en el Portal SaaS de `ikedadev-platform`).
-  - Proxy de blog o secciones estáticas (`content-api`, que Astro consume directo en servidor).
+  - Rutas públicas de la web `anami-masoterapia` (blog, secciones, ofertas, portal B2C y disponibilidad `/api/booking/availability` viven en Astro SSR/SSG vía `@ikedadev/sdk`).
 
 ## 2. Mapa del Repositorio
 
@@ -45,7 +45,6 @@ tests/
 | Pública (sin API Key) | `POST /v1/auth/logout` | `POST /identity/v1/auth/logout` |
 | Pública (`X-Api-Key`) | `GET /v1/services` | `POST /catalog/v1/items/search` |
 | Híbrida (`X-Api-Key` / `Bearer`) | `GET /v1/appointments/availability` (`excludeId` exige `Bearer`) | `GET /bookings/v1/bookings/{id}` + `GET /events/v1/events` |
-| Pública (`X-Api-Key`) | `POST /v1/public/appointments` (`publicBookingLimiter`) | `crm` search/create → `catalog` batch → `events` → `bookings` |
 | Privada (`Bearer <jwt>`) | `GET/POST /v1/clients`, `GET/PATCH /v1/clients/:id` | `POST /crm/v1/clients/search`, `POST/GET/PATCH /crm/v1/clients` |
 | Privada (`Bearer <jwt>`) | `GET /v1/appointments` | `POST /bookings/v1/bookings/search` + batch `crm` |
 | Privada (`Bearer <jwt>`) | `POST /v1/appointments` | `crm` get → `catalog` batch → `events` → `bookings` |
@@ -59,7 +58,7 @@ tests/
 | :--- | :---: | :--- | :--- |
 | `IKEDA_API_URL` | Sí | — | URL base única de `ikeda-monolith` (sin barra final). |
 | `IKEDA_TENANT_SLUG` | Sí | — | Tenant inyectado en `/v1/auth/login` si no lo envía el cliente. |
-| `IKEDA_PUBLIC_API_KEY` | Sí | — | API Key de mínimo privilegio **solo** para rutas públicas. |
+| `IKEDA_PUBLIC_API_KEY` | Sí | — | API Key de mínimo privilegio **solo** para `GET /v1/services` y fallback sin `Bearer` de `/v1/appointments/availability`. |
 | `IKEDA_DEFAULT_CALENDAR_ID` | Sí (UUID) | — | Calendario por defecto en `events-api`. |
 | `IKEDA_HOTEL_SERVICE_IDS` | Sí (UUIDs csv) | — | Lista separada por coma de los servicios de hotel en `catalog-api`; activa modo `HOTEL` automático (40%/60%). |
 | `IKEDA_TIMEOUT_MS` | No | `10000` | Timeout HTTP (`AbortSignal.timeout`) en ms hacia `ikeda-monolith`. |

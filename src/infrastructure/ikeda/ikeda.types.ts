@@ -195,27 +195,6 @@ export interface IkedaCatalogItem {
 
 // --- Events API ---
 
-export interface IkedaWorkingHoursBlock {
-  start: string;
-  end: string;
-}
-
-export type IkedaWorkingHoursValue =
-  | Record<string, IkedaWorkingHoursBlock | IkedaWorkingHoursBlock[] | null>
-  | null;
-
-export interface IkedaCalendar {
-  id: string;
-  tenant_id: string;
-  name: string;
-  timezone: string;
-  allow_overlaps: boolean;
-  working_hours: IkedaWorkingHoursValue;
-  created_at: string;
-  updated_at: string;
-  deleted_at: string | null;
-}
-
 export type IkedaEventStatus = "CONFIRMED" | "TENTATIVE" | "CANCELLED";
 
 export interface IkedaTimeRange {

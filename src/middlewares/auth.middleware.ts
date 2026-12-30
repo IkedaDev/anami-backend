@@ -29,8 +29,8 @@ export const protect = createMiddleware<AppEnv>(async (c, next) => {
 });
 
 /**
- * Optional Bearer extractor for hybrid endpoints (e.g. GET /v1/appointments/availability
- * which can be called publicly by AnamiCalendar OR authenticated with excludeId by App Mobile).
+ * Optional Bearer extractor for hybrid endpoints (e.g. GET /v1/appointments/availability,
+ * which accepts Bearer JWT for includePast/excludeId or falls back to server API key).
  */
 export const optionalAuth = createMiddleware<AppEnv>(async (c, next) => {
   const authHeader = c.req.header("Authorization");

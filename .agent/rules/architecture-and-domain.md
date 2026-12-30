@@ -16,7 +16,7 @@
 
 ### 2.1 Determinación de `locationType` y Pricing (`src/modules/appointments/pricing.ts`)
 - **Fuente única de precios y duración:** Todos los servicios (`PARTICULAR`, `STUDIO` y `HOTEL`) se validan y valorizan en servidor vía `POST /catalog/v1/items/batch`. Nunca confiar en precios enviados por el cliente ni hardcodear tarifas.
-- **`serviceIds` obligatorio:** Toda cita (`POST /v1/appointments`, `POST /v1/public/appointments` y `PATCH /v1/appointments/:id` si se envía) requiere al menos 1 UUID válido y activo en `catalog-api` (`400` si algún servicio no existe o está inactivo).
+- **`serviceIds` obligatorio:** Toda cita (`POST /v1/appointments` y `PATCH /v1/appointments/:id` si se envía) requiere al menos 1 UUID válido y activo en `catalog-api` (`400` si algún servicio no existe o está inactivo).
 - **Detección automática de `HOTEL`:**
   - `IKEDA_HOTEL_SERVICE_IDS` (array de UUIDs parseado desde CSV en `src/config/env.ts`) define los servicios de hotel en `catalog-api`.
   - Si **al menos uno** de los `serviceIds` de la cita está en `IKEDA_HOTEL_SERVICE_IDS`, el BFF asigna automáticamente `locationType = "HOTEL"` (sobrescribiendo cualquier `locationType` enviado en el body).
@@ -38,7 +38,7 @@
   ```
 
 ### 2.2 Orquestación Atómica y Compensación (`src/modules/appointments/appointments.service.ts`)
-1. **Cliente:** En rutas privadas (`POST /v1/appointments`), consulta `GET /crm/v1/clients/{clientId}`. En rutas públicas (`POST /v1/public/appointments`), busca en `POST /crm/v1/clients/search` por `tax_id` (RUT) y/o `email` para reutilizarlo; si no existe, lo crea vía `POST /crm/v1/clients` con tag `["web-booking"]`.
+1. **Cliente:** En `POST /v1/appointments`, consulta `GET /crm/v1/clients/{clientId}` con el `Bearer` de la terapeuta.
 2. **Catálogo:** Valida ítems activos vía `POST /catalog/v1/items/batch` y ejecuta `calculateAppointmentPricing`.
 3. **Reserva de horario (`events-api`):** Crea evento en `POST /events/v1/events` sobre `IKEDA_DEFAULT_CALENDAR_ID` (`timezone: "America/Santiago"`, `status: "CONFIRMED"`, `Idempotency-Key: evt-<key>`). Si `events-api` responde `409`, traduce a `409` con `"El horario seleccionado ya está ocupado."`.
 4. **Creación de reserva (`bookings-api`):** Crea booking vía `POST /bookings/v1/bookings` con `event_id`, `calendar_id`, `currency: "CLP"`, `status: "SCHEDULED"`, `Idempotency-Key`, `items` y `metadata`.
@@ -59,7 +59,7 @@
 
 ---
 
-## 3. Compatibilidad de Contratos (App Mobile y `AnamiCalendar`)
+## 3. Compatibilidad de Contratos (App Mobile)
 
 - **Auth:** `POST /v1/auth/login` inyecta `IKEDA_TENANT_SLUG` si el cliente no envía `tenantSlug` y devuelve `{ token, refreshToken, expiresIn, user: { id, email, fullName, role, roles } }`. `POST /v1/auth/refresh` y su alias `POST /v1/auth/renew`, así como `POST /v1/auth/logout`, aceptan `{ refreshToken }` o `{ refresh_token }`.
 - **Clients:** Mapea `tax_id ↔ rut`, `full_name ↔ fullName`, `created_at ↔ createdAt`.
